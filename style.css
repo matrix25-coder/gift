@@ -1,0 +1,742 @@
+@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800;900&family=Dancing+Script:wght@600;700&family=Outfit:wght@300;400;500;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,400;1,600&display=swap');
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow-x: hidden;
+  background: radial-gradient(circle at 50% 25%, #221230 0%, #0d0614 60%, #050208 100%);
+  color: #f1f5f9;
+  font-family: 'Outfit', sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Floating Confetti Canvas (Smooth 60-120fps hardware blitted) */
+#confetti-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 90;
+  transform: translate3d(0, 0, 0);
+  will-change: transform;
+}
+
+/* =========================================
+   TOP FLOATING MOBILE CONTROLS
+   ========================================= */
+.top-controls {
+  position: fixed;
+  top: max(14px, env(safe-area-inset-top));
+  left: 16px;
+  right: 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  z-index: 80;
+  pointer-events: none;
+}
+
+.game-btn-icon {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(18, 12, 26, 0.85);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 215, 0, 0.3);
+  border-radius: 999px;
+  padding: 8px 14px;
+  color: #f3e5ab;
+  font-family: 'Outfit', sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.6);
+}
+.game-btn-icon:active {
+  transform: scale(0.95);
+}
+.game-btn-icon.playing {
+  border-color: #06d6a0;
+  color: #06d6a0;
+  box-shadow: 0 0 12px rgba(6, 214, 160, 0.4);
+}
+
+/* =========================================
+   MAIN GAME STAGE CONTAINER
+   ========================================= */
+.game-container {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(env(safe-area-inset-top) + 20px) 16px calc(env(safe-area-inset-bottom) + 20px);
+  position: relative;
+  z-index: 10;
+}
+
+.game-stage {
+  display: none;
+  opacity: 0;
+  transform: translateY(16px) scale(0.98);
+  transition: opacity 0.4s cubic-bezier(0.16, 1, 0.3, 1), transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+  width: 100%;
+  max-width: 580px;
+  margin: 0 auto;
+}
+.game-stage.active {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+/* Glass Card Container */
+.puzzle-card {
+  width: 100%;
+  background: rgba(18, 12, 26, 0.88);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid rgba(255, 215, 0, 0.32);
+  border-radius: 24px;
+  padding: 32px 20px;
+  box-shadow: 0 20px 70px rgba(0, 0, 0, 0.85), 0 0 40px rgba(255, 71, 126, 0.12);
+  text-align: center;
+  position: relative;
+  overflow: hidden;
+}
+
+.puzzle-card-header {
+  margin-bottom: 18px;
+}
+.stage-tag {
+  display: inline-block;
+  font-family: 'Cinzel', serif;
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  color: #ffd166;
+  background: rgba(255, 209, 102, 0.12);
+  border: 1px solid rgba(255, 209, 102, 0.35);
+  border-radius: 999px;
+  padding: 4px 12px;
+  margin-bottom: 10px;
+}
+.stage-title {
+  font-family: 'Cinzel', serif;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #fff;
+  line-height: 1.25;
+  text-shadow: 0 0 18px rgba(255, 255, 255, 0.35);
+}
+.stage-desc {
+  font-size: 13.5px;
+  color: #94a3b8;
+  margin-top: 6px;
+  line-height: 1.55;
+  padding: 0 6px;
+}
+.gold-text {
+  color: #ffd166;
+  font-weight: 600;
+}
+
+/* Buttons */
+.btn-gold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: linear-gradient(135deg, #ffd166 0%, #ff9e00 100%);
+  color: #1a0e05;
+  border: none;
+  border-radius: 999px;
+  padding: 15px 32px;
+  font-family: 'Cinzel', serif;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 8px 24px rgba(255, 158, 0, 0.4), 0 0 16px rgba(255, 209, 102, 0.25);
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s;
+  margin-top: 14px;
+  width: 100%;
+  max-width: 320px;
+}
+.btn-gold:active {
+  transform: scale(0.97);
+}
+
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  padding: 8px 18px;
+  color: #cbd5e1;
+  font-size: 12px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: all 0.2s;
+  margin-top: 12px;
+}
+.btn-secondary:active {
+  background: rgba(255, 255, 255, 0.15);
+  transform: scale(0.97);
+}
+
+/* =========================================
+   STAGE 0: INTRO VAULT
+   ========================================= */
+.intro-crest {
+  font-size: 38px;
+  margin-bottom: 6px;
+  filter: drop-shadow(0 0 14px rgba(255, 209, 102, 0.6));
+}
+.intro-keys-preview {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 24px 0 18px;
+  width: 100%;
+}
+.key-box {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  padding: 12px 6px;
+}
+.key-icon {
+  font-size: 22px;
+}
+.key-label {
+  font-size: 9.5px;
+  color: #cbd5e1;
+  font-weight: 500;
+  line-height: 1.25;
+  text-align: center;
+}
+
+/* =========================================
+   STAGE 1: CONSTELLATION PUZZLE (MOBILE TUNED)
+   ========================================= */
+.constellation-wrapper {
+  position: relative;
+  width: 100%;
+  max-width: 350px;
+  aspect-ratio: 1 / 1;
+  background: radial-gradient(circle at center, rgba(35, 22, 50, 0.7) 0%, rgba(10, 5, 18, 0.85) 100%);
+  border: 1px solid rgba(255, 215, 0, 0.25);
+  border-radius: 20px;
+  margin: 12px auto;
+  overflow: hidden;
+}
+#constellation-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+#star-nodes-container {
+  position: absolute;
+  inset: 0;
+}
+.star-node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  background: none;
+  border: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 18px; /* Generous touch area for phone screens */
+}
+.star-node:active {
+  transform: translate(-50%, -50%) scale(1.25);
+}
+.star-sparkle {
+  font-size: 22px;
+  color: #ffd166;
+  text-shadow: 0 0 10px #ffd166;
+  animation: starBlink 1.8s infinite alternate;
+}
+@keyframes starBlink {
+  0% { transform: scale(1); }
+  100% { transform: scale(1.22); filter: brightness(1.4); }
+}
+.star-label {
+  font-size: 10px;
+  color: #f1f5f9;
+  background: rgba(0, 0, 0, 0.7);
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.star-node.connected .star-sparkle {
+  color: #ff477e;
+  text-shadow: 0 0 16px #ff477e, 0 0 24px #ffd166;
+}
+
+/* =========================================
+   STAGE 2: MEMORY FRAGMENT TILE PUZZLE (FLUID 3x3)
+   ========================================= */
+.puzzle-grid-container {
+  display: flex;
+  justify-content: center;
+  margin: 12px 0;
+}
+.puzzle-grid {
+  width: min(84vw, 320px);
+  aspect-ratio: 1 / 1;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  gap: 6px;
+  background: rgba(0, 0, 0, 0.5);
+  padding: 6px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 215, 0, 0.35);
+}
+.puzzle-tile {
+  width: 100%;
+  height: 100%;
+  border-radius: 8px;
+  background-size: 300% 300%;
+  position: relative;
+  cursor: pointer;
+  touch-action: manipulation;
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  transition: transform 0.18s, border-color 0.18s, box-shadow 0.18s;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.5);
+}
+.puzzle-tile:active {
+  transform: scale(0.95);
+}
+.puzzle-tile.selected {
+  border-color: #ff477e;
+  box-shadow: 0 0 18px #ff477e;
+  transform: scale(1.06);
+}
+.puzzle-tile.correct {
+  border-color: rgba(6, 214, 160, 0.65);
+}
+.tile-number {
+  position: absolute;
+  top: 3px;
+  left: 4px;
+  font-family: 'Outfit', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.7);
+  padding: 1px 5px;
+  border-radius: 999px;
+}
+.puzzle-grid.solved {
+  border-color: #06d6a0;
+  box-shadow: 0 0 35px rgba(6, 214, 160, 0.5);
+}
+
+/* =========================================
+   STAGE 3: THE HEART CIPHER SAFE (TOUCH-TUNED)
+   ========================================= */
+.safe-vault-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  margin: 14px 0;
+  width: 100%;
+}
+.safe-dials-row {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 320px;
+  background: rgba(0, 0, 0, 0.55);
+  border: 2px solid rgba(255, 215, 0, 0.35);
+  border-radius: 18px;
+  padding: 14px 8px;
+  box-shadow: inset 0 4px 16px rgba(0, 0, 0, 0.8), 0 8px 24px rgba(0, 0, 0, 0.6);
+}
+.safe-dial-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.dial-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  width: 100%;
+  height: 38px;
+  color: #ffd166;
+  font-size: 16px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: all 0.15s;
+}
+.dial-btn:active {
+  background: #ffd166;
+  color: #000;
+  transform: scale(0.92);
+}
+.dial-digit {
+  font-family: 'Cinzel', monospace;
+  font-size: 34px;
+  font-weight: 900;
+  color: #fff;
+  width: 100%;
+  height: 50px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 8px;
+  text-shadow: 0 0 14px rgba(255, 215, 0, 0.6);
+}
+.safe-hint-card {
+  font-size: 12px;
+  color: #94a3b8;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px dashed rgba(255, 209, 102, 0.3);
+  border-radius: 12px;
+  padding: 10px 16px;
+  max-width: 320px;
+  line-height: 1.45;
+}
+
+/* =========================================
+   STAGE 4: THE GRAND FINALE SURPRISE
+   ========================================= */
+.finale-container {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  width: 100%;
+}
+
+/* 1. Letter Envelope Card */
+.finale-letter-card {
+  background: #140d1a;
+  border: 1px solid rgba(255, 209, 102, 0.4);
+  border-radius: 18px;
+  padding: 26px 18px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7);
+  position: relative;
+  text-align: left;
+}
+.letter-wax-seal {
+  display: block;
+  margin: 8px auto;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 30%, #e63946, #9b2226);
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  color: #fff;
+  font-size: 22px;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6), 0 0 20px rgba(230, 57, 70, 0.5);
+  transition: transform 0.2s;
+  animation: sealPulse 2s infinite alternate;
+}
+@keyframes sealPulse {
+  0% { transform: scale(1); }
+  100% { transform: scale(1.08); }
+}
+.letter-wax-seal:active {
+  transform: scale(0.92);
+}
+.letter-folded-content {
+  display: none;
+}
+.finale-letter-card.opened .letter-folded-content {
+  display: block;
+  animation: letterOpen 0.4s ease-out;
+}
+@keyframes letterOpen {
+  0% { opacity: 0; transform: translateY(10px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+.letter-salutation {
+  font-family: 'Playfair Display', serif;
+  font-size: 22px;
+  font-style: italic;
+  color: #ffd166;
+  margin-bottom: 10px;
+}
+.letter-prose {
+  font-family: 'Dancing Script', cursive;
+  font-size: 20px;
+  line-height: 1.7;
+  color: #f8fafc;
+}
+.letter-signoff {
+  text-align: right;
+  margin-top: 16px;
+  font-family: 'Dancing Script', cursive;
+  font-size: 22px;
+  color: #ff70a6;
+}
+
+/* 2. Birthday Cake Widget */
+.finale-cake-card {
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 209, 102, 0.25);
+  border-radius: 18px;
+  padding: 20px 14px;
+  text-align: center;
+}
+.cake-display {
+  display: inline-block;
+  margin: 10px 0;
+}
+.cake-candles {
+  display: flex;
+  justify-content: center;
+  gap: 18px;
+  margin-bottom: -4px;
+}
+.cake-candle-stick {
+  font-size: 15px;
+  color: #ffd166;
+}
+.cake-flame {
+  display: inline-block;
+  color: #ff477e;
+  font-style: normal;
+  text-shadow: 0 0 10px #ff9e00, 0 0 20px #ff477e;
+  animation: flameWobble 0.3s infinite alternate;
+}
+.cake-flame.extinguished {
+  color: #888;
+  text-shadow: none;
+  animation: smokeFade 1.2s ease-out forwards;
+}
+@keyframes flameWobble {
+  0% { transform: scale(1) translateY(0); }
+  100% { transform: scale(1.2) translateY(-2px); }
+}
+@keyframes smokeFade {
+  0% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(-20px) scale(1.5); }
+}
+.cake-ascii-art {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  line-height: 1.2;
+  color: #06d6a0;
+  text-shadow: 0 0 10px rgba(6, 214, 160, 0.4);
+}
+
+/* 3. Keepsake Polaroid Frame */
+.finale-polaroid-box {
+  background: #ffffff;
+  border-radius: 12px;
+  padding: 16px 16px 24px;
+  box-shadow: 0 16px 45px rgba(0, 0, 0, 0.8);
+  width: 100%;
+  max-width: 280px;
+  margin: 4px auto;
+  text-align: center;
+  color: #1a1a24;
+}
+.polaroid-img-wrapper {
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  background: #000;
+  border-radius: 6px;
+  overflow: hidden;
+  margin-bottom: 12px;
+}
+.polaroid-img-wrapper img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.polaroid-caption {
+  font-family: 'Playfair Display', serif;
+  font-size: 14.5px;
+  font-style: italic;
+  font-weight: 600;
+  color: #ff477e;
+}
+.finale-polaroid-box .btn-secondary {
+  background: #180d22 !important;
+  color: #ffd166 !important;
+  border: 1px solid rgba(255, 209, 102, 0.5) !important;
+  font-weight: 700 !important;
+  padding: 10px 20px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+}
+.finale-polaroid-box .btn-secondary span {
+  color: #ffd166 !important;
+}
+.finale-polaroid-box .btn-secondary:active {
+  background: #2a1638 !important;
+}
+
+/* =========================================
+   CONFIG PERSONALIZATION MODAL (MOBILE TUNED)
+   ========================================= */
+.config-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.config-modal[hidden] {
+  display: none;
+}
+.modal-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.85);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+.modal-window {
+  position: relative;
+  width: 100%;
+  max-width: 480px;
+  max-height: 88vh;
+  overflow-y: auto;
+  background: #150d1c;
+  border: 1px solid rgba(255, 209, 102, 0.4);
+  border-radius: 20px;
+  padding: 28px 20px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.9);
+  z-index: 2;
+  color: #fff;
+}
+.modal-close {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  background: none;
+  border: none;
+  color: #888;
+  font-size: 22px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.modal-close:hover {
+  color: #fff;
+}
+.modal-title {
+  font-family: 'Cinzel', serif;
+  font-size: 20px;
+  color: #ffd166;
+  margin-bottom: 4px;
+}
+.modal-subtitle {
+  font-size: 12px;
+  color: #94a3b8;
+  margin-bottom: 16px;
+}
+.form-field {
+  margin-bottom: 12px;
+}
+.form-field label {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: #ffd166;
+  margin-bottom: 5px;
+  text-transform: uppercase;
+}
+.form-field input, .form-field textarea {
+  width: 100%;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 8px;
+  padding: 10px 12px;
+  color: #fff;
+  font-family: 'Outfit', sans-serif;
+  font-size: 16px !important; /* Prevents auto-zoom on iOS */
+  outline: none;
+  transition: all 0.2s;
+}
+.form-field input:focus, .form-field textarea:focus {
+  border-color: #ff477e;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 0 10px rgba(255, 71, 126, 0.3);
+}
+.modal-btn-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+/* Toast */
+#game-toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%) translateY(20px);
+  padding: 10px 20px;
+  background: rgba(20, 10, 26, 0.95);
+  border: 1px solid rgba(255, 209, 102, 0.5);
+  border-radius: 999px;
+  color: #ffd166;
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.8);
+  z-index: 105;
+  opacity: 0;
+  pointer-events: none;
+  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  white-space: nowrap;
+  max-width: 90vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+#game-toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}

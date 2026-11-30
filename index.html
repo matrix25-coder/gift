@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>The Bestie Vault • Birthday Quest for Nishika 💖</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- Floating Particle Canvas for Finale -->
+  <canvas id="confetti-canvas"></canvas>
+
+  <!-- Main Game Container -->
+  <main class="game-container">
+
+    <!-- =========================================
+         STAGE 0: THE INVITATION
+         ========================================= -->
+    <section id="stage-0" class="game-stage active">
+      <div class="puzzle-card">
+        <div class="intro-crest">👑</div>
+        <span class="stage-tag">TOP SECRET BESTIE MISSION</span>
+        <h1 class="stage-title">THE BESTIE VAULT</h1>
+        <p class="stage-desc">
+          A top-secret birthday quest crafted exclusively for my favorite Chudel & partner in crime:
+          <strong id="intro-her-name" class="gold-text">Nishika</strong> 💖.
+        </p>
+
+        <div class="intro-keys-preview">
+          <div class="key-box">
+            <span class="key-icon">✦</span>
+            <span class="key-label">Key I: Bestie Constellation</span>
+          </div>
+          <div class="key-box">
+            <span class="key-icon">🧩</span>
+            <span class="key-label">Key II: Iconic Memory Tile</span>
+          </div>
+          <div class="key-box">
+            <span class="key-icon">🔐</span>
+            <span class="key-label">Key III: Safe Cipher</span>
+          </div>
+        </div>
+
+        <p class="stage-desc">
+          Solve all 3 secret keys to unlock your Dec 2 birthday vault surprise!
+        </p>
+
+        <button id="btn-start-quest" class="btn-gold">
+          <span>START BESTIE QUEST 🗝️</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- =========================================
+         STAGE 1: THE BESTIE CONSTELLATION
+         ========================================= -->
+    <section id="stage-1" class="game-stage">
+      <div class="puzzle-card">
+        <div class="puzzle-card-header">
+          <span class="stage-tag">KEY I OF III</span>
+          <h2 class="stage-title">The Bestie Constellation</h2>
+          <p class="stage-desc" id="stage-1-status">
+            Connect the 6 celestial traits of our friendship in order to reveal her star crown 👑
+          </p>
+        </div>
+
+        <div class="constellation-wrapper">
+          <canvas id="constellation-canvas"></canvas>
+          <div id="star-nodes-container"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================================
+         STAGE 2: THE MEMORY FRAGMENT PUZZLE
+         ========================================= -->
+    <section id="stage-2" class="game-stage">
+      <div class="puzzle-card">
+        <div class="puzzle-card-header">
+          <span class="stage-tag">KEY II OF III</span>
+          <h2 class="stage-title">The Iconic Memory Fragment</h2>
+          <p class="stage-desc" id="stage-2-status">
+            Click any two photo tiles to swap them until Nishika's portrait is restored 🧩
+          </p>
+        </div>
+
+        <div class="puzzle-grid-container">
+          <div class="puzzle-grid" id="puzzle-grid"></div>
+        </div>
+
+        <button id="btn-solve-puzzle" class="btn-secondary" title="Auto-align tiles">
+          <span>✨ Auto-Align Hint</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- =========================================
+         STAGE 3: THE BESTIE VAULT SAFE
+         ========================================= -->
+    <section id="stage-3" class="game-stage">
+      <div class="puzzle-card">
+        <div class="puzzle-card-header">
+          <span class="stage-tag">KEY III OF III</span>
+          <h2 class="stage-title">The Bestie Vault Safe</h2>
+          <p class="stage-desc" id="stage-3-status">
+            Align the 4 rotary safe dials to crack the secret vault passcode 🔐
+          </p>
+        </div>
+
+        <div class="safe-vault-box" id="safe-vault-box">
+          <div class="safe-dials-row">
+            <!-- Dial 0 -->
+            <div class="safe-dial-col">
+              <button class="dial-btn" id="digit-up-0">▲</button>
+              <div class="dial-digit" id="digit-0">0</div>
+              <button class="dial-btn" id="digit-down-0">▼</button>
+            </div>
+            <!-- Dial 1 -->
+            <div class="safe-dial-col">
+              <button class="dial-btn" id="digit-up-1">▲</button>
+              <div class="dial-digit" id="digit-1">0</div>
+              <button class="dial-btn" id="digit-down-1">▼</button>
+            </div>
+            <!-- Dial 2 -->
+            <div class="safe-dial-col">
+              <button class="dial-btn" id="digit-up-2">▲</button>
+              <div class="dial-digit" id="digit-2">0</div>
+              <button class="dial-btn" id="digit-down-2">▼</button>
+            </div>
+            <!-- Dial 3 -->
+            <div class="safe-dial-col">
+              <button class="dial-btn" id="digit-up-3">▲</button>
+              <div class="dial-digit" id="digit-3">0</div>
+              <button class="dial-btn" id="digit-down-3">▼</button>
+            </div>
+          </div>
+
+          <div class="safe-hint-card">
+            <span>💡 Clue: </span>
+            <span id="safe-hint-text">Your official birthday date (DDMM - 2nd Dec) 🔐</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================================
+         STAGE 4: THE GRAND FINALE SURPRISE
+         ========================================= -->
+    <section id="stage-4" class="game-stage">
+      <div class="puzzle-card">
+        <div class="puzzle-card-header">
+          <span class="stage-tag">VAULT UNLOCKED 👑</span>
+          <h2 class="stage-title">HAPPY BIRTHDAY <span id="finale-her-name" class="gold-text">CHUDEL</span>! 👑👻</h2>
+          <p class="stage-desc">
+            You cracked every puzzle! Here is your official Dec 2 birthday tribute.
+          </p>
+        </div>
+
+        <div class="finale-container">
+          <!-- 1. The Bestie Letter Card -->
+          <div class="finale-letter-card" id="birthday-letter-card">
+            <button class="letter-wax-seal" id="wax-seal-button" title="Break the seal to open">
+              <span>👑</span>
+            </button>
+            <div class="letter-folded-content">
+              <h3 class="letter-salutation" id="finale-letter-to">To My Favorite Chudel, Nishika 💖</h3>
+              <p class="letter-prose" id="finale-letter-body">
+                Happy Birthday to my favorite Chudel & certified partner-in-crime, Nishika! 🥳💖 From non-stop roasting, 2 AM life rants, and laughing till our stomachs hurt, to surviving every chaotic plot twist together — life would be so quiet (and boring) without your daily drama and chaos! 😂 Thank you for being my constant, my unpaid therapist, and the one person who always matches my exact level of madness. On your special day (Dec 2), I wish you endless happiness, glowing skin, unlimited food, big wins, and zero stress (aur haan, mera thoda kam dimaag khana aaj)! 🎂 Happy Birthday, Nishika! You will always be the most iconic Chudel & best friend forever! 👑✨
+              </p>
+              <p class="letter-signoff" id="finale-letter-from">
+                Tera Best Friend 👯‍♀️
+              </p>
+            </div>
+          </div>
+
+          <!-- 2. Interactive Birthday Cake -->
+          <div class="finale-cake-card">
+            <div class="cake-display">
+              <div class="cake-candles">
+                <span class="cake-candle-stick"><i class="cake-flame">★</i>|</span>
+                <span class="cake-candle-stick"><i class="cake-flame">★</i>|</span>
+                <span class="cake-candle-stick"><i class="cake-flame">★</i>|</span>
+                <span class="cake-candle-stick"><i class="cake-flame">★</i>|</span>
+              </div>
+              <pre class="cake-ascii-art">
+  [==================]
+  |  ★ MAKE A WISH ★ |
+ [====================]
+ | ~ ~ ~ ~ ~ ~ ~ ~ ~  |
+ ~~~~~~~~~~~~~~~~~~~~~~</pre>
+            </div>
+            <div>
+              <button id="btn-blow-candles" class="btn-gold">
+                <span>🌬️ Blow Candles & Make a Wish, Nishika!</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 3. Keepsake Polaroid Frame -->
+          <div class="finale-polaroid-box">
+            <div class="polaroid-img-wrapper">
+              <img id="finale-polaroid-img" src="demo-portrait.jpeg" alt="Nishika Keepsake" />
+            </div>
+            <div class="polaroid-caption" id="polaroid-caption-text">
+              ✨ Happy Birthday, Nishika (Our Favorite Chudel)! 👑✨
+            </div>
+            <button id="btn-download-keepsake" class="btn-secondary" style="margin-top: 14px;">
+              <span>📸 Download Bestie Keepsake Card</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- =========================================
+       PERSONALIZATION MODAL (FOR BESTIE CUSTOMIZATION)
+       ========================================= -->
+  <div id="config-modal" class="config-modal" hidden>
+    <div class="modal-overlay"></div>
+    <div class="modal-window">
+      <button class="modal-close" id="btn-close-config">✕</button>
+      <h3 class="modal-title">⚙️ Personalize For Your Bestie</h3>
+      <p class="modal-subtitle">Customize her name, photo, secret passcode, and personalized bestie letter in seconds.</p>
+
+      <div class="form-field">
+        <label>Bestie's Name</label>
+        <input type="text" id="cfg-her" placeholder="e.g. Nishika" />
+      </div>
+
+      <div class="form-field">
+        <label>Your Nickname / From</label>
+        <input type="text" id="cfg-from" placeholder="e.g. Tera Best Friend" />
+      </div>
+
+      <div class="form-field">
+        <label>Bestie's Photo</label>
+        <input type="file" id="input-custom-photo" accept="image/*" />
+      </div>
+
+      <div class="form-field">
+        <label>Secret 4-Digit Passcode</label>
+        <input type="text" id="cfg-code" maxlength="4" placeholder="0212" />
+      </div>
+
+      <div class="form-field">
+        <label>Passcode Clue / Hint</label>
+        <input type="text" id="cfg-hint" placeholder="e.g. Your official birthday date (DDMM: 2nd Dec) 🔐" />
+      </div>
+
+      <div class="form-field">
+        <label>Personalized Bestie Letter</label>
+        <textarea id="cfg-msg" rows="4" placeholder="Write your chaotic, heartfelt letter here..."></textarea>
+      </div>
+
+      <div class="modal-btn-row">
+        <button id="btn-save-config" class="btn-gold" style="padding: 10px 24px; font-size: 12px; margin: 0;">
+          Save Changes
+        </button>
+        <button id="btn-copy-link" class="btn-secondary" style="margin: 0;">
+          🔗 Copy Secret Link for Bestie
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div id="game-toast"></div>
+
+  <!-- Audio & Game Engine Scripts -->
+  <script src="sound.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
