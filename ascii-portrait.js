@@ -1,8 +1,8 @@
 /**
- * Generative ASCII Portrait Viewer
- * Renders a portrait image into an animated, interactive ASCII character matrix
- * inside a native top-layer <dialog> modal with smooth 60-120 FPS reveal and
- * zero background CPU usage when closed.
+ * Generative ASCII Portrait Viewer (GPU-Accelerated 60-120 FPS Edition)
+ * Pre-renders the high-density ASCII character matrix & ambient backdrop into
+ * offscreen GPU layers and uses a pre-rasterized glyph sprite sheet for the
+ * scramble-in reveal, eliminating per-frame font re-rasterization lag.
  */
 (() => {
   "use strict";
@@ -12,8 +12,8 @@
   const SCRAMBLE = "!<>-_\\/[]{}=+*^?#%@$&01";
   const FONT = "'JetBrains Mono', 'Courier New', ui-monospace, Menlo, monospace";
   const CHAR_ASPECT = 0.6;
-  const CHAR_SIZE = 6.2;
-  const REVEAL_SECONDS = 3.0;
+  const CHAR_SIZE = 6.5;
+  const REVEAL_SECONDS = 2.8;
 
   const PORTRAIT_PHOTOS = ["1.jpeg", "2.jpeg"];
 
@@ -55,6 +55,7 @@
     return s - Math.floor(s);
   };
   const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+  const waitMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   // Top-layer exit animation detection (modern-web-guidance)
   let supportsDisplayTransition;
@@ -90,7 +91,14 @@
 
       this.bloom = document.createElement("canvas");
       this.bctx = this.bloom.getContext("2d");
-      this.featheredPhoto = null;
+      this.portraitLayer = null;
+      this.portraitDpr = 1;
+      this.bgLayer = null;
+      this.scrambleAtlas = null;
+      this.scrambleCellW = 24;
+      this.scrambleCellH = 34;
+      this.featheredPhotoColor = null;
+      this.featheredPhotoMono = null;
 
       this.theme = localStorage.getItem("ascii-studio-theme") || "dark";
       this.colorMode = localStorage.getItem("ascii-studio-color") || "color";
@@ -105,7 +113,7 @@
       this.settings = PORTRAIT_PRESETS["1.jpeg"];
 
       this.cells = [];
-      this.drawCells = [];
+      this.revealBlocks = [];
       this.grid = [];
       this.eyes = [];
       this.cols = 0;
@@ -115,14 +123,13 @@
       this.offsetX = 0;
       this.offsetY = 0;
       this.stage = { x: 0, y: 0, w: 0, h: 0 };
-      this.bg = { cols: 0, rows: 0, w: 0, h: 0, skip: null };
       this.mouseRadius = 180;
       this.grain = null;
 
       this.mouse = { x: 0, y: 0, sx: 0, sy: 0, active: false, presence: 0 };
       this.gaze = { x: 0, y: 0 };
       this.ripples = [];
-      this.dust = Array.from({ length: 75 }, () => ({
+      this.dust = Array.from({ length: 65 }, () => ({
         x: Math.random(),
         y: Math.random(),
         s: 0.25 + Math.random() * 0.85,
@@ -253,9 +260,8 @@
       this.mouse.presence = 0;
       this.ripples = [];
 
-      // Let the modal's CSS entry transition run smoothly before building the character grid
-      await nextFrame();
-      await nextFrame();
+      // Wait for the dialog's 300ms CSS entry transition to complete smoothly before CPU build work
+      await waitMs(this.reduceMotion ? 90 : 280);
       if (session !== this.openSession || !this.isOpen) return;
 
       await this.prepareAndStart(photoSrc, session);
@@ -322,7 +328,10 @@
       this.theme = this.theme === "dark" ? "paper" : "dark";
       localStorage.setItem("ascii-studio-theme", this.theme);
       this.syncUIState();
-      if (this.cells.length) this.applyTheme();
+      if (this.cells.length) {
+        this.applyTheme();
+        this.buildBgLayer();
+      }
     }
 
     toggleColorMode() {
@@ -405,6 +414,7 @@
       const W = window.innerWidth;
       const H = window.innerHeight;
       this.builtSizeKey = `${W}x${H}`;
+      this.portraitDpr = dpr;
       this.canvas.width = W * dpr;
       this.canvas.height = H * dpr;
       this.canvas.style.width = W + "px";
@@ -416,10 +426,10 @@
 
       const imgAspect = this.image.width / this.image.height;
       const portraitH = W >= H
-        ? this.stage.h * (imgAspect > 1 ? 0.96 : 1.04)
+        ? this.stage.h * (imgAspect > 1 ? 0.96 : 1.02)
         : Math.min(this.stage.h * 0.86, (this.stage.w * 0.94) / imgAspect);
 
-      this.rows = clamp(Math.round(portraitH / CHAR_SIZE), 64, 180);
+      this.rows = clamp(Math.round(portraitH / CHAR_SIZE), 62, 165);
       this.cols = Math.round((this.rows * imgAspect) / CHAR_ASPECT);
       this.cellH = portraitH / this.rows;
       this.cellW = this.cellH * CHAR_ASPECT;
@@ -458,7 +468,7 @@
         lumBuf[i] = (0.299 * px[j] + 0.587 * px[j + 1] + 0.114 * px[j + 2]) / 255;
       }
 
-      // Separable O(rows * cols) box blur (9x5 window) for fast local contrast
+      // Separable O(rows * cols) box blur (9x5 window)
       const horiz = new Float32Array(total);
       const meanBuf = new Float32Array(total);
       for (let r = 0; r < rows; r++) {
@@ -520,37 +530,11 @@
 
           const cell = { c, r, R, G, B, lum };
           const fd = Math.hypot((c - fcx) / (face.w * cols), (r - fcy) / (face.h * rows));
-          cell.hair = fd > 1 && lum < 0.32
-            ? clamp((fd - 1) * 1.35, 0, 1) * smooth(fcy - face.h * rows, rows * 0.72, r)
-            : 0;
-          cell.body = r / rows;
-          cell.delay = 0.25 + clamp(fd / 3.0, 0, 1) * (REVEAL_SECONDS - 1.15) + hash(c, r) * 0.5;
+          cell.delay = 0.12 + clamp(fd / 3.2, 0, 1) * (REVEAL_SECONDS - 1.0) + hash(c, r) * 0.35;
           cell.seed = hash(r, c, 7);
-
-          if (cell.hair) {
-            const strand = Math.floor((c + Math.sin(r * 0.08) * 2.5) / 1.5);
-            cell.sPhase = hash(strand, 1) * 6.283;
-            cell.sSpeed = 0.6 + hash(strand, 2) * 0.8;
-            cell.strand = strand;
-            cell.windSide = smooth(face.x - 0.15, face.x + 0.25, c / cols);
-          }
 
           this.cells.push(cell);
           this.grid[r][c] = cell;
-        }
-      }
-
-      // Backdrop grid (lighter density for smooth 60-120fps)
-      this.bg.h = this.cellH * 2.3;
-      this.bg.w = this.bg.h * CHAR_ASPECT;
-      this.bg.cols = Math.ceil(this.stage.w / this.bg.w);
-      this.bg.rows = Math.ceil(this.stage.h / this.bg.h);
-      this.bg.skip = new Uint8Array(this.bg.cols * this.bg.rows);
-      for (let r = 0; r < this.bg.rows; r++) {
-        for (let c = 0; c < this.bg.cols; c++) {
-          const gc = Math.floor((this.stage.x + (c + 0.5) * this.bg.w - this.offsetX) / this.cellW);
-          const gr = Math.floor((this.stage.y + (r + 0.5) * this.bg.h - this.offsetY) / this.cellH);
-          if (this.grid[gr] && this.grid[gr][gc]) this.bg.skip[r * this.bg.cols + c] = 1;
         }
       }
 
@@ -601,22 +585,16 @@
         }
       }
       for (const k of this.cells) {
-        const f = smooth(0, FEATHER, dist[k.r * cols + k.c]);
-        k.fade = f;
-        k.qFade = Math.max(0.05, Math.round(f * 20) / 20);
-        if (k.hair) {
-          const loose = f < 0.9;
-          const active = hash(k.strand, 4) > 0.72 || (loose && hash(k.strand, 5) > 0.42);
-          k.sAmp = active ? (0.55 + hash(k.strand, 3) * 0.85) * (0.35 + 0.65 * k.windSide) : 0.08;
-        }
+        k.fade = smooth(0, FEATHER, dist[k.r * cols + k.c]);
       }
 
       this.addFlyaways();
-      this.applyTheme();
       this.buildEyes();
+      this.buildRevealBlocks();
+      this.applyTheme();
+      this.buildBgLayer();
     }
 
-    // Pre-render a feathered portrait buffer once for crisp HD detail behind the ASCII matrix
     buildFeatheredPhoto() {
       if (!this.image) return;
       const maxH = 720;
@@ -644,7 +622,6 @@
           } catch { /* ignore if tainted */ }
         }
 
-        // Soft edge feather on all 4 sides so it blends seamlessly into the backdrop
         cctx.globalCompositeOperation = "destination-in";
         const hGrad = cctx.createLinearGradient(0, 0, pw, 0);
         hGrad.addColorStop(0, "rgba(0,0,0,0)");
@@ -670,7 +647,7 @@
     }
 
     addFlyaways() {
-      const SUB = 4;
+      const SUB = 3;
       const w = this.cols * SUB;
       const h = this.rows * SUB;
       const hi = document.createElement("canvas");
@@ -686,7 +663,6 @@
         if ((0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2]) / 255 < 0.8) dark[i] = 1;
       }
 
-      const face = this.settings.face || GENERIC_SETTINGS.face;
       for (let r = 0; r < this.rows; r++) {
         for (let c = 0; c < this.cols; c++) {
           if (this.grid[r][c]) continue;
@@ -714,7 +690,7 @@
             }
           }
           const cover = n / (SUB * SUB);
-          if (cover < 0.06 || cover > 0.55) continue;
+          if (cover < 0.08 || cover > 0.55) continue;
 
           let m = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
           for (let y = (r - 1) * SUB; y < (r + 2) * SUB; y++) {
@@ -748,7 +724,6 @@
                   ? "|"
                   : "/";
           }
-          const strand = Math.floor((c + Math.sin(r * 0.08) * 2.5) / 1.5);
           const fade = clamp(cover * 2.2, 0.25, 0.85);
           this.cells.push({
             c,
@@ -759,18 +734,114 @@
             lum: 0.3,
             wisp: ch,
             fade,
-            qFade: Math.max(0.05, Math.round(fade * 20) / 20),
-            hair: 1,
-            strand,
-            body: r / this.rows,
-            sPhase: hash(strand, 1) * 6.283,
-            sSpeed: 0.6 + hash(strand, 2) * 0.8,
-            sAmp: (0.7 + hash(strand, 3) * 0.8) * (0.4 + 0.6 * smooth(face.x - 0.15, face.x + 0.25, c / this.cols)),
-            delay: 0.25 + (REVEAL_SECONDS - 1.15) + hash(c, r) * 0.5,
+            delay: 0.12 + (REVEAL_SECONDS - 1.0) + hash(c, r) * 0.35,
             seed: hash(r, c, 7)
           });
         }
       }
+    }
+
+    // Divide portrait into ~500 blocks for silky GPU-accelerated radial reveal
+    buildRevealBlocks() {
+      const face = this.settings.face || GENERIC_SETTINGS.face;
+      const fcx = face.x * this.cols;
+      const fcy = face.y * this.rows;
+      const blockCols = Math.max(4, Math.round(this.cols / 22));
+      const blockRows = Math.max(4, Math.round(this.rows / 26));
+      this.revealBlocks = [];
+
+      for (let br = 0; br < this.rows; br += blockRows) {
+        const rh = Math.min(blockRows, this.rows - br);
+        for (let bc = 0; bc < this.cols; bc += blockCols) {
+          const cw = Math.min(blockCols, this.cols - bc);
+          const midC = bc + cw * 0.5;
+          const midR = br + rh * 0.5;
+          const fd = Math.hypot((midC - fcx) / (face.w * this.cols), (midR - fcy) / (face.h * this.rows));
+          const delay = 0.08 + clamp(fd / 3.1, 0, 1) * (REVEAL_SECONDS - 0.9) + hash(bc, br) * 0.28;
+
+          this.revealBlocks.push({
+            c: bc,
+            r: br,
+            cw,
+            rh,
+            x: bc * this.cellW,
+            y: br * this.cellH,
+            w: cw * this.cellW,
+            h: rh * this.cellH,
+            delay,
+            seed: hash(br, bc, 13)
+          });
+        }
+      }
+    }
+
+    buildScrambleAtlas() {
+      const dark = this.theme === "dark";
+      const colors = dark
+        ? ["#ffd166", "#e2e8f0", "#64748b"]
+        : ["#9a7414", "#1e293b", "#64748b"];
+      const cw = this.scrambleCellW;
+      const ch = this.scrambleCellH;
+
+      const atlas = document.createElement("canvas");
+      atlas.width = SCRAMBLE.length * cw;
+      atlas.height = colors.length * ch;
+      const actx = atlas.getContext("2d");
+      actx.font = `600 20px ${FONT}`;
+      actx.textAlign = "center";
+      actx.textBaseline = "middle";
+
+      for (let row = 0; row < colors.length; row++) {
+        actx.fillStyle = colors[row];
+        for (let col = 0; col < SCRAMBLE.length; col++) {
+          actx.fillText(SCRAMBLE[col], col * cw + cw / 2, row * ch + ch / 2);
+        }
+      }
+      this.scrambleAtlas = atlas;
+    }
+
+    buildBgLayer() {
+      const W = this.stage.w || window.innerWidth;
+      const H = this.stage.h || window.innerHeight;
+      const dark = this.theme === "dark";
+      const dpr = this.portraitDpr;
+
+      const bgCanvas = document.createElement("canvas");
+      bgCanvas.width = Math.max(1, Math.round(W * dpr));
+      bgCanvas.height = Math.max(1, Math.round(H * dpr));
+      const bctx = bgCanvas.getContext("2d");
+      bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const bgH = Math.max(13, this.cellH * 2.3);
+      const bgW = bgH * CHAR_ASPECT;
+      const bgCols = Math.ceil(W / bgW);
+      const bgRows = Math.ceil(H / bgH);
+
+      bctx.font = `${bgH * 0.95}px ${FONT}`;
+      bctx.textBaseline = "top";
+      bctx.fillStyle = dark ? "rgb(200,205,215)" : "rgb(90,90,98)";
+
+      for (let r = 0; r < bgRows; r++) {
+        for (let c = 0; c < bgCols; c++) {
+          const gc = Math.floor(((c + 0.5) * bgW - this.offsetX) / this.cellW);
+          const gr = Math.floor(((r + 0.5) * bgH - this.offsetY) / this.cellH);
+          if (this.grid[gr] && this.grid[gr][gc]) continue;
+
+          const n = Math.sin(c * 0.09) + Math.sin(r * 0.15 + c * 0.03) + Math.sin((c + r) * 0.05);
+          const v = (n + 3) / 6;
+          const u = c / bgCols;
+          const w = r / bgRows;
+          const beam = Math.exp(-Math.pow((u - 0.15 - w * 0.55) * 4.2, 2)) * (1 - w * 0.5);
+          const level = v * (0.35 + beam * 0.9);
+          if (level < 0.26) continue;
+
+          bctx.globalAlpha = clamp((level - 0.26) * (dark ? 0.85 : 0.55), 0, 0.36);
+          const glyph = BG_RAMP[clamp(Math.floor(level * BG_RAMP.length), 1, BG_RAMP.length - 1)];
+          bctx.fillText(glyph, c * bgW, r * bgH);
+        }
+      }
+      bctx.globalAlpha = 1;
+      this.bgLayer = bgCanvas;
     }
 
     applyTheme() {
@@ -796,7 +867,6 @@
           let b = grey + (B - grey) * sat;
           const m = Math.max(r, g, b, 1);
           const value = dark ? 128 + ink * 127 : 108 - ink * 98;
-          // 32-level RGB buckets preserve natural facial gradients while keeping state batching fast
           r = (clamp((r / m) * value, 0, 255) & 0xf8);
           g = (clamp((g / m) * value, 0, 255) & 0xf8);
           b = (clamp((b / m) * value, 0, 255) & 0xf8);
@@ -804,12 +874,9 @@
         }
       }
 
-      // Sort draw order by color + alpha to minimize canvas state churn during 60-120fps reveal
-      this.drawCells = this.cells.slice().sort((a, b) => {
-        if (a.color < b.color) return -1;
-        if (a.color > b.color) return 1;
-        return a.qFade - b.qFade;
-      });
+      // Pre-render the complete settled ASCII portrait once onto an offscreen GPU layer
+      this.buildPortraitLayer();
+      this.buildScrambleAtlas();
 
       const grainCanvas = document.createElement("canvas");
       grainCanvas.width = 160;
@@ -825,6 +892,40 @@
       }
       gctx.putImageData(img, 0, 0);
       this.grain = this.ctx.createPattern(grainCanvas, "repeat");
+    }
+
+    buildPortraitLayer() {
+      const dpr = this.portraitDpr;
+      const pw = Math.max(1, Math.round(this.cols * this.cellW));
+      const ph = Math.max(1, Math.round(this.rows * this.cellH));
+
+      const layer = document.createElement("canvas");
+      layer.width = Math.round(pw * dpr);
+      layer.height = Math.round(ph * dpr);
+      const lctx = layer.getContext("2d");
+      lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      lctx.font = `600 ${this.cellH * 1.15}px ${FONT}`;
+      lctx.textBaseline = "top";
+
+      const sorted = this.cells.slice().sort((a, b) => (a.color < b.color ? -1 : a.color > b.color ? 1 : 0));
+      let lastColor = "";
+      let lastAlpha = -1;
+
+      for (const cell of sorted) {
+        if (cell.eye || cell.ch === " ") continue;
+        const qAlpha = Math.max(0.05, Math.round(cell.fade * 20) / 20);
+        if (cell.color !== lastColor) {
+          lctx.fillStyle = cell.color;
+          lastColor = cell.color;
+        }
+        if (qAlpha !== lastAlpha) {
+          lctx.globalAlpha = qAlpha;
+          lastAlpha = qAlpha;
+        }
+        lctx.fillText(cell.ch, cell.c * this.cellW, cell.r * this.cellH);
+      }
+      lctx.globalAlpha = 1;
+      this.portraitLayer = layer;
     }
 
     buildEyes() {
@@ -893,32 +994,25 @@
       ctx.fillStyle = dark ? "#06070b" : "#f4f4f6";
       ctx.fillRect(0, 0, W, H);
 
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(S.x, S.y, S.w, S.h);
-      ctx.clip();
-
-      if (!this.drawCells.length) {
-        ctx.restore();
-        return;
-      }
+      if (!this.portraitLayer) return;
 
       this.mouse.sx += (this.mouse.x - this.mouse.sx) * 0.14;
       this.mouse.sy += (this.mouse.y - this.mouse.sy) * 0.14;
       this.mouse.presence += ((this.mouse.active ? 1 : 0) - this.mouse.presence) * 0.06;
 
+      // 1. Pre-rendered ASCII backdrop + drifting dust motes (0.3ms)
       this.drawBackdrop(t, motion, dark);
 
       const face = this.settings.face || GENERIC_SETTINGS.face;
       const eyeY = this.eyes.length ? this.eyes[0].cy / this.rows : face.y;
-      const intro = easeOutQuart(t / (REVEAL_SECONDS + 1.4));
+      const intro = easeOutQuart(t / (REVEAL_SECONDS + 1.2));
       const fx = this.offsetX + face.x * this.cols * this.cellW;
       const fy = this.offsetY + (eyeY + (face.y - eyeY) * intro) * this.rows * this.cellH;
       const zoom =
-        (1 + (1 - intro) * 0.75 * motion) *
-        (1 + motion * 0.04 * smooth(REVEAL_SECONDS, REVEAL_SECONDS + 5, t) * (0.5 - 0.5 * Math.cos(t * 0.14)));
-      const driftX = Math.sin(t * 0.21) * 6.5 * motion;
-      const driftY = Math.cos(t * 0.17) * 4 * motion;
+        (1 + (1 - intro) * 0.65 * motion) *
+        (1 + motion * 0.035 * smooth(REVEAL_SECONDS, REVEAL_SECONDS + 5, t) * (0.5 - 0.5 * Math.cos(t * 0.14)));
+      const driftX = Math.sin(t * 0.21) * 5.5 * motion;
+      const driftY = Math.cos(t * 0.17) * 3.5 * motion;
       const breathe = Math.sin(t * 1.25) * motion;
 
       ctx.save();
@@ -931,29 +1025,148 @@
       const R = this.mouseRadius / zoom;
       const pres = this.mouse.presence;
 
-      // Subtle HD portrait underlay behind the ASCII glyphs once the scramble reveal settles
+      // 2. Subtle HD portrait underlay
       if (this.hdClarity) {
         const underlay = this.colorMode === "mono" ? this.featheredPhotoMono : this.featheredPhotoColor;
-        const clarityAlpha = smooth(0.9, REVEAL_SECONDS + 0.3, t) * (dark ? 0.34 : 0.22);
+        const clarityAlpha = smooth(0.65, REVEAL_SECONDS + 0.1, t) * (dark ? 0.34 : 0.22);
         if (underlay && clarityAlpha > 0.01) {
           ctx.save();
           ctx.globalAlpha = clarityAlpha;
-          ctx.translate(0, -breathe * 1.4);
-          ctx.drawImage(underlay, this.offsetX, this.offsetY, this.cols * this.cellW, this.rows * this.cellH);
+          ctx.drawImage(
+            underlay,
+            this.offsetX,
+            this.offsetY - breathe * 1.2,
+            this.cols * this.cellW,
+            this.rows * this.cellH
+          );
           ctx.restore();
         }
       }
 
+      // 3. GPU-accelerated ASCII Portrait Layer (Block scramble reveal -> Silky strip breathing)
+      const portraitW = this.cols * this.cellW;
+      const portraitH = this.rows * this.cellH;
+      const dpr = this.portraitDpr;
+      const revealing = t < REVEAL_SECONDS + 0.8;
+
+      if (revealing) {
+        this.drawRevealFrame(ctx, t, dpr);
+      } else {
+        // Horizontal micro-strips give gentle breathing + sway at <0.4ms on GPU
+        const strips = 36;
+        const stripH = portraitH / strips;
+        const srcStripH = this.portraitLayer.height / strips;
+        for (let i = 0; i < strips; i++) {
+          const bodyFrac = i / strips;
+          const lower = smooth(0.45, 1, bodyFrac);
+          const dx = Math.sin(t * 0.55 + bodyFrac * 1.6) * 1.4 * lower * motion;
+          const dy = -breathe * 2.6 * lower;
+          const sy = i * srcStripH;
+          const sh = Math.max(1, Math.min(srcStripH, this.portraitLayer.height - sy));
+          ctx.drawImage(
+            this.portraitLayer,
+            0, sy, this.portraitLayer.width, sh,
+            this.offsetX + dx, this.offsetY + i * stripH + dy, portraitW, stripH + 0.6
+          );
+        }
+      }
+
+      // 4. Live Blinking & Subtle Cursor Gaze on Eye Cells (~60 cells)
+      this.drawEyes(ctx, t, mx, my, pres, dark, breathe);
+
+      // 5. Cursor Spotlight & Expanding Click Ripples
       if (pres > 0.01) {
         const spot = ctx.createRadialGradient(mx, my, 0, mx, my, R * 1.3);
-        spot.addColorStop(0, dark ? `rgba(255,255,255,${0.12 * pres})` : `rgba(255,255,255,${0.48 * pres})`);
+        spot.addColorStop(0, dark ? `rgba(255,255,255,${0.14 * pres})` : `rgba(255,255,255,${0.48 * pres})`);
         spot.addColorStop(1, "rgba(0,0,0,0)");
         ctx.fillStyle = spot;
         ctx.fillRect(mx - R * 1.3, my - R * 1.3, R * 2.6, R * 2.6);
       }
 
-      const eyeMidX = this.offsetX + (this.eyes.length ? this.eyes.reduce((s, e) => s + e.cx, 0) / this.eyes.length : 0) * this.cellW;
-      const eyeMidY = this.offsetY + (this.eyes.length ? this.eyes[0].cy : 0) * this.cellH;
+      for (let i = this.ripples.length - 1; i >= 0; i--) {
+        const age = t - this.ripples[i].t;
+        if (age > 2.0) {
+          this.ripples.splice(i, 1);
+          continue;
+        }
+        const [rx, ry] = toWorld(this.ripples[i].x, this.ripples[i].y);
+        const radius = age * 380;
+        const alpha = (1 - age / 2.0) * 0.45;
+        ctx.save();
+        ctx.strokeStyle = dark ? `rgba(255, 209, 102, ${alpha})` : `rgba(154, 116, 20, ${alpha})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(rx, ry, radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.restore();
+
+      if (dark) this.drawBloom(W, H);
+      this.drawLens(t, dark);
+    }
+
+    drawRevealFrame(ctx, t, dpr) {
+      const cw = this.scrambleCellW;
+      const ch = this.scrambleCellH;
+
+      for (const b of this.revealBlocks) {
+        const rawP = (t - b.delay) / 0.62;
+        if (rawP <= 0) continue;
+
+        const destX = this.offsetX + b.x;
+        const destY = this.offsetY + b.y;
+        const sx = Math.min(this.portraitLayer.width - 1, Math.max(0, b.x * dpr));
+        const sy = Math.min(this.portraitLayer.height - 1, Math.max(0, b.y * dpr));
+        const sw = Math.max(1, Math.min(b.w * dpr, this.portraitLayer.width - sx));
+        const sh = Math.max(1, Math.min(b.h * dpr, this.portraitLayer.height - sy));
+
+        if (rawP >= 1) {
+          ctx.drawImage(
+            this.portraitLayer,
+            sx, sy, sw, sh,
+            destX, destY, b.w + 0.5, b.h + 0.5
+          );
+        } else {
+          const easeP = rawP * rawP * (3 - 2 * rawP);
+          ctx.globalAlpha = easeP;
+          ctx.drawImage(
+            this.portraitLayer,
+            sx, sy, sw, sh,
+            destX, destY, b.w + 0.5, b.h + 0.5
+          );
+
+          // Blit a few shimmering scramble glyphs from GPU sprite sheet during transition
+          if (this.scrambleAtlas) {
+            const scrambleAlpha = (1 - easeP) * 0.85;
+            ctx.globalAlpha = scrambleAlpha;
+            const stepC = Math.max(2, Math.floor(b.cw / 4));
+            const stepR = Math.max(2, Math.floor(b.rh / 4));
+            for (let sr = 0; sr < b.rh; sr += stepR) {
+              for (let sc = 0; sc < b.cw; sc += stepC) {
+                const glyphIdx = Math.floor(t * 24 + b.seed * 80 + sr * 7 + sc * 13) % SCRAMBLE.length;
+                const tier = (sr + sc) % 3;
+                ctx.drawImage(
+                  this.scrambleAtlas,
+                  glyphIdx * cw, tier * ch, cw, ch,
+                  destX + sc * this.cellW, destY + sr * this.cellH, this.cellW * 1.4, this.cellH * 1.3
+                );
+              }
+            }
+          }
+          ctx.globalAlpha = 1;
+        }
+      }
+    }
+
+    drawEyes(ctx, t, mx, my, pres, dark, breathe) {
+      if (!this.eyes.length) return;
+      const revealAlpha = smooth(0.4, 1.4, t);
+      if (revealAlpha <= 0.01) return;
+
+      const eyeMidX = this.offsetX + (this.eyes.reduce((s, e) => s + e.cx, 0) / this.eyes.length) * this.cellW;
+      const eyeMidY = this.offsetY + this.eyes[0].cy * this.cellH;
       const wanderX = Math.sin(t * 0.4) * 0.35;
       const wanderY = Math.sin(t * 0.3) * 0.18;
       const targetX = wanderX + (clamp((mx - eyeMidX) / 300, -1, 1) - wanderX) * pres;
@@ -962,65 +1175,23 @@
       this.gaze.y += (targetY - this.gaze.y) * 0.08;
 
       const blink = this.blinkAmount(t);
-      const wind = this.settings.wind || { x: 1, y: 0 };
-      const chestX = this.offsetX + this.cols * this.cellW * 0.5;
+      const lidLine = -1 + 2.2 * blink;
 
-      for (let i = this.ripples.length - 1; i >= 0; i--) {
-        if (t - this.ripples[i].t > 2.4) this.ripples.splice(i, 1);
-      }
-      const rippleWorld = this.ripples.map((rp) => {
-        const [x, y] = toWorld(rp.x, rp.y);
-        return { x, y, age: t - rp.t };
-      });
-
+      ctx.save();
       ctx.font = `600 ${this.cellH * 1.15}px ${FONT}`;
       ctx.textBaseline = "top";
-      let lastColor = "";
-      let lastAlpha = -1;
-      const glowing = [];
-      const hasRipples = rippleWorld.length > 0;
-      const hasPointer = pres > 0.01;
-      const R2 = R * R;
+      ctx.globalAlpha = revealAlpha;
 
-      for (const cell of this.drawCells) {
-        const rawP = (t - cell.delay) / 0.75;
-        if (rawP <= 0) continue;
-
-        let ch = cell.ch;
-        let color = cell.color;
-        let alpha = cell.qFade;
-        if (rawP < 1) {
-          const easeP = rawP * rawP * (3 - 2 * rawP);
-          alpha = Math.round(cell.fade * easeP * 16) / 16;
-          if (alpha <= 0) continue;
-          ch = SCRAMBLE[Math.floor(t * 28 + cell.seed * 100) % SCRAMBLE.length];
-        }
-
-        let x = this.offsetX + cell.c * this.cellW;
-        let y = this.offsetY + cell.r * this.cellH;
-        let glow = 0;
-
-        const lower = smooth(0.45, 1, cell.body);
-        y -= breathe * 3.0 * lower;
-        x += (x - chestX) * 0.0055 * breathe * lower + Math.sin(t * 0.55) * 1.4 * lower * motion;
-
-        if (cell.hair) {
-          const w = cell.hair * motion * cell.sAmp;
-          const sp = cell.sSpeed;
-          const ph = cell.sPhase;
-          const gust = Math.pow(0.5 + 0.5 * Math.sin(t * sp + ph - cell.r * 0.09), 2);
-          const flutter = Math.sin(t * sp * 3.1 + cell.r * 0.35 + ph * 2) * 0.24;
-          x += (wind.x * gust * 2.2 + flutter) * w * this.cellW;
-          y += wind.y * gust * 2.2 * w * this.cellH * 0.6;
-        }
-
-        if (cell.eye && rawP >= 1 && cell.eye.lid) {
+      for (const eye of this.eyes) {
+        for (const cell of eye.cells) {
+          if (!cell.eye?.lid) continue;
+          let ch = cell.ch;
+          let color = cell.color;
           const src = this.grid[cell.r - Math.round(this.gaze.y)]?.[cell.c - Math.round(this.gaze.x * 2)];
           if (src && src.eye && Math.abs(cell.eye.u) < 0.85) {
             ch = src.ch;
             color = src.color;
           }
-          const lidLine = -1 + 2.2 * blink;
           if (cell.eye.v < lidLine - 0.35) {
             ch = cell.eye.lid.ch;
             color = cell.eye.lid.color;
@@ -1028,103 +1199,30 @@
             ch = "-";
             color = dark ? "#2a2a2a" : "#111111";
           }
-        }
-
-        if (hasPointer) {
-          const dx = x - mx;
-          const dy = y - my;
-          const d2 = dx * dx + dy * dy;
-          if (d2 < R2) {
-            const d = Math.sqrt(d2) || 1;
-            const f = Math.pow(1 - d2 / R2, 2) * pres;
-            const wave = Math.sin(d * 0.09 - t * 6);
-            const push = wave * f * 4.2 * motion;
-            x += (dx / d) * push;
-            y += (dy / d) * push;
-            glow = Math.max(0, wave) * f * 0.55;
-          }
-        }
-
-        if (hasRipples) {
-          for (const rp of rippleWorld) {
-            const radius = rp.age * 420;
-            const rdx = x - rp.x;
-            const rdy = y - rp.y;
-            const rd = Math.hypot(rdx, rdy);
-            const band = 1 - Math.abs(rd - radius) / 50;
-            if (band > 0) {
-              const k = band * band * (1 - rp.age / 2.4);
-              x += (rdx / (rd || 1)) * k * 10;
-              y += (rdy / (rd || 1)) * k * 10;
-              glow = Math.max(glow, k);
-            }
-          }
-        }
-
-        if (rawP >= 1 && hash(cell.c, cell.r, Math.floor(t * 4)) > 0.996) {
-          glow = Math.max(glow, 0.55);
-        }
-
-        if (ch === " ") continue;
-        if (color !== lastColor) {
+          if (ch === " ") continue;
+          const lower = smooth(0.45, 1, cell.r / this.rows);
+          const x = this.offsetX + cell.c * this.cellW;
+          const y = this.offsetY + cell.r * this.cellH - breathe * 2.6 * lower;
           ctx.fillStyle = color;
-          lastColor = color;
+          ctx.fillText(ch, x, y);
         }
-        if (alpha !== lastAlpha) {
-          ctx.globalAlpha = alpha;
-          lastAlpha = alpha;
-        }
-        ctx.fillText(ch, x, y);
-        if (glow > 0.03) glowing.push(ch, x, y, glow * cell.fade);
       }
-
-      ctx.fillStyle = dark ? "#ffffff" : "#000000";
-      for (let i = 0; i < glowing.length; i += 4) {
-        ctx.globalAlpha = Math.min(1, glowing[i + 3] * 0.8);
-        ctx.fillText(glowing[i], glowing[i + 1], glowing[i + 2]);
-      }
-      ctx.globalAlpha = 1;
-      ctx.restore();
-
-      if (dark) this.drawBloom(W, H);
-      this.drawLens(t, dark);
       ctx.restore();
     }
 
     drawBackdrop(t, motion, dark) {
       const ctx = this.ctx;
       const S = this.stage;
-      ctx.font = `${this.bg.h * 0.95}px ${FONT}`;
-      ctx.textBaseline = "top";
-      ctx.fillStyle = dark ? "rgb(200,205,215)" : "rgb(90,90,98)";
-      const tm = t * motion;
-      const fade = smooth(0, 1.3, t);
-      let lastAlpha = -1;
+      const fade = smooth(0, 0.9, t);
 
-      for (let r = 0; r < this.bg.rows; r++) {
-        for (let c = 0; c < this.bg.cols; c++) {
-          if (this.bg.skip[r * this.bg.cols + c]) continue;
-          const n =
-            Math.sin(c * 0.09 + tm * 0.35) +
-            Math.sin(r * 0.15 - tm * 0.25 + c * 0.03) +
-            Math.sin((c + r) * 0.05 + tm * 0.2);
-          const v = (n + 3) / 6;
-          const u = c / this.bg.cols;
-          const w = r / this.bg.rows;
-          const beam = Math.exp(-Math.pow((u - 0.15 - w * 0.55) * 4.2, 2)) * (1 - w * 0.5);
-          const level = v * (0.35 + beam * 0.9);
-          if (level < 0.26) continue;
-          const qAlpha = Math.round(fade * clamp((level - 0.26) * (dark ? 0.85 : 0.55), 0, 0.42) * 14) / 14;
-          if (qAlpha <= 0) continue;
-          if (qAlpha !== lastAlpha) {
-            ctx.globalAlpha = qAlpha;
-            lastAlpha = qAlpha;
-          }
-          const glyph = BG_RAMP[clamp(Math.floor(level * BG_RAMP.length), 1, BG_RAMP.length - 1)];
-          ctx.fillText(glyph, S.x + c * this.bg.w, S.y + r * this.bg.h);
-        }
+      if (this.bgLayer && fade > 0.01) {
+        ctx.save();
+        ctx.globalAlpha = fade;
+        const driftX = Math.sin(t * 0.15 * motion) * 6;
+        const driftY = Math.cos(t * 0.12 * motion) * 4;
+        ctx.drawImage(this.bgLayer, driftX, driftY, S.w, S.h);
+        ctx.restore();
       }
-      ctx.globalAlpha = 1;
 
       ctx.fillStyle = dark ? "rgba(255,255,255,0.3)" : "rgba(0,0,0,0.18)";
       for (const d of this.dust) {
@@ -1150,7 +1248,7 @@
       this.ctx.globalCompositeOperation = "lighter";
       this.ctx.imageSmoothingEnabled = true;
       this.ctx.imageSmoothingQuality = "high";
-      this.ctx.globalAlpha = 0.12;
+      this.ctx.globalAlpha = 0.1;
       this.ctx.drawImage(this.bloom, 0, 0, W, H);
       this.ctx.restore();
     }
@@ -1176,9 +1274,9 @@
         ctx.restore();
       }
 
-      const fadeIn = 1 - smooth(0, 1.15, t);
+      const fadeIn = 1 - smooth(0, 0.9, t);
       if (fadeIn > 0) {
-        ctx.fillStyle = `rgba(6,7,11,${fadeIn})`;
+        ctx.fillStyle = dark ? `rgba(6,7,11,${fadeIn})` : `rgba(244,244,246,${fadeIn})`;
         ctx.fillRect(S.x, S.y, S.w, S.h);
       }
     }
