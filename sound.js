@@ -7,8 +7,6 @@ class GameAudio {
   constructor() {
     this.ctx = null;
     this.muted = false;
-    this.musicPlaying = false;
-    this.musicTimer = null;
   }
 
   init() {
@@ -148,51 +146,6 @@ class GameAudio {
     filter.connect(gain);
     gain.connect(this.ctx.destination);
     noise.start();
-  }
-
-  // Soft romantic music box Happy Birthday melody
-  playHappyBirthday() {
-    this.init();
-    if (!this.ctx) return;
-    this.musicPlaying = true;
-
-    const notes = [
-      { f: 261.63, d: 0.75 }, { f: 261.63, d: 0.25 }, { f: 293.66, d: 1.00 }, { f: 261.63, d: 1.00 }, { f: 349.23, d: 1.00 }, { f: 329.63, d: 2.00 },
-      { f: 261.63, d: 0.75 }, { f: 261.63, d: 0.25 }, { f: 293.66, d: 1.00 }, { f: 261.63, d: 1.00 }, { f: 392.00, d: 1.00 }, { f: 349.23, d: 2.00 },
-      { f: 261.63, d: 0.75 }, { f: 261.63, d: 0.25 }, { f: 523.25, d: 1.00 }, { f: 440.00, d: 1.00 }, { f: 349.23, d: 1.00 }, { f: 329.63, d: 1.00 }, { f: 293.66, d: 2.00 },
-      { f: 466.16, d: 0.75 }, { f: 466.16, d: 0.25 }, { f: 440.00, d: 1.00 }, { f: 349.23, d: 1.00 }, { f: 392.00, d: 1.00 }, { f: 349.23, d: 2.50 }
-    ];
-
-    let t = this.ctx.currentTime + 0.1;
-    const beat = 0.54;
-
-    notes.forEach((item) => {
-      this.playNote(item.f, t, item.d * beat * 1.5, "sine", 0.2);
-      this.playNote(item.f * 2, t, item.d * beat * 0.8, "triangle", 0.08); // subtle bell overtone
-      t += item.d * beat;
-    });
-
-    const dur = (t - this.ctx.currentTime) * 1000;
-    clearTimeout(this.musicTimer);
-    this.musicTimer = setTimeout(() => {
-      if (this.musicPlaying) {
-        this.musicTimer = setTimeout(() => this.playHappyBirthday(), 4000);
-      }
-    }, dur);
-  }
-
-  stopMusic() {
-    this.musicPlaying = false;
-    clearTimeout(this.musicTimer);
-  }
-
-  toggleMusic() {
-    if (this.musicPlaying) {
-      this.stopMusic();
-    } else {
-      this.playHappyBirthday();
-    }
-    return this.musicPlaying;
   }
 }
 

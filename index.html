@@ -10,6 +10,14 @@
   <!-- Floating Particle Canvas for Finale -->
   <canvas id="confetti-canvas"></canvas>
 
+  <!-- Subtle Top Studio Action -->
+  <div class="top-controls top-controls--right">
+    <button type="button" id="btn-open-ascii-top" class="game-btn-icon btn-ascii-pill" aria-label="Open Animated ASCII Portrait">
+      <span class="ascii-pill-glyph" aria-hidden="true">◈</span>
+      <span>ASCII Portrait</span>
+    </button>
+  </div>
+
   <!-- Main Game Container -->
   <main class="game-container">
 
@@ -29,7 +37,7 @@
         <div class="intro-keys-preview">
           <div class="key-box">
             <span class="key-icon">✦</span>
-            <span class="key-label">Key I: Bestie Constellation</span>
+            <span class="key-label">Key I: Star Constellation</span>
           </div>
           <div class="key-box">
             <span class="key-icon">🧩</span>
@@ -52,15 +60,15 @@
     </section>
 
     <!-- =========================================
-         STAGE 1: THE BESTIE CONSTELLATION
+         STAGE 1: THE CELESTIAL CONSTELLATION
          ========================================= -->
     <section id="stage-1" class="game-stage">
       <div class="puzzle-card">
         <div class="puzzle-card-header">
           <span class="stage-tag">KEY I OF III</span>
-          <h2 class="stage-title">The Bestie Constellation</h2>
+          <h2 class="stage-title">The Friendship Constellation</h2>
           <p class="stage-desc" id="stage-1-status">
-            Connect the 6 celestial traits of our friendship in order to reveal her star crown 👑
+            Connect the 6 celestial stars in order to unlock the first key ✨
           </p>
         </div>
 
@@ -208,11 +216,66 @@
               <span>📸 Download Bestie Keepsake Card</span>
             </button>
           </div>
+
+          <!-- 4. Generative ASCII Portrait Studio -->
+          <div class="finale-ascii-card">
+            <span class="ascii-studio-tag">GENERATIVE ASCII STUDIO</span>
+            <h3 class="ascii-studio-title">Animated ASCII Portrait</h3>
+            <p class="ascii-studio-desc">
+              Watch the portrait render live in animated ASCII characters with subtle motion and interactive light ripples.
+            </p>
+            <button type="button" id="btn-open-ascii-finale" class="btn-ascii-launch">
+              <span class="ascii-btn-icon" aria-hidden="true">◈</span>
+              <span>View Animated ASCII Portrait</span>
+            </button>
+          </div>
         </div>
       </div>
     </section>
 
   </main>
+
+  <!-- =========================================
+       ANIMATED ASCII PORTRAIT MODAL STUDIO
+       ========================================= -->
+  <dialog id="ascii-portrait-dialog" class="ascii-dialog" aria-labelledby="ascii-dialog-title">
+    <canvas id="ascii-portrait-canvas"></canvas>
+
+    <div id="ascii-loading" class="ascii-loading" aria-live="polite">
+      <div class="ascii-spinner" aria-hidden="true"></div>
+      <span class="ascii-loading-text">Initializing ASCII Matrix…</span>
+    </div>
+
+    <div class="ascii-hud-top">
+      <div class="ascii-hud-meta">
+        <span class="ascii-hud-eyebrow">GENERATIVE ASCII STUDIO</span>
+        <h1 id="ascii-dialog-title" class="ascii-hud-title">ASCII Portrait</h1>
+      </div>
+      <button type="button" id="btn-close-ascii" class="ascii-close-btn" autofocus aria-label="Close ASCII Portrait">✕</button>
+    </div>
+
+    <div class="ascii-hud-bottom">
+      <div class="ascii-dock" role="toolbar" aria-label="ASCII Portrait Controls">
+        <button type="button" id="btn-ascii-replay" class="ascii-dock-btn">
+          <span aria-hidden="true">↻</span>
+          <span>Replay</span>
+        </button>
+        <button type="button" id="btn-ascii-theme" class="ascii-dock-btn">
+          <span aria-hidden="true">◐</span>
+          <span data-label>Light Paper</span>
+        </button>
+        <button type="button" id="btn-ascii-mode" class="ascii-dock-btn">
+          <span aria-hidden="true">◈</span>
+          <span data-label>Monochrome</span>
+        </button>
+        <button type="button" id="btn-ascii-save" class="ascii-dock-btn ascii-dock-btn--primary">
+          <span aria-hidden="true">↓</span>
+          <span>Save PNG</span>
+        </button>
+      </div>
+      <p class="ascii-hud-hint">Move cursor or tap portrait for light ripples · Esc to close</p>
+    </div>
+  </dialog>
 
   <!-- =========================================
        PERSONALIZATION MODAL (FOR BESTIE CUSTOMIZATION)
@@ -269,6 +332,7 @@
 
   <!-- Audio & Game Engine Scripts -->
   <script src="sound.js"></script>
+  <script src="ascii-portrait.js"></script>
   <script src="game.js"></script>
 </body>
 </html>

@@ -1,0 +1,1058 @@
+/**
+ * Generative ASCII Portrait Viewer
+ * Renders a portrait image into an animated, interactive ASCII character matrix
+ * inside a native top-layer <dialog> modal with smooth 60-120 FPS reveal and
+ * zero background CPU usage when closed.
+ */
+(() => {
+  "use strict";
+
+  const RAMP = "  .:-~=+*?!7%8@0";
+  const BG_RAMP = " .,:;~-";
+  const SCRAMBLE = "!<>-_\\/[]{}=+*^?#%@$&01";
+  const FONT = "'JetBrains Mono', 'Courier New', ui-monospace, Menlo, monospace";
+  const CHAR_ASPECT = 0.6;
+  const CHAR_SIZE = 9.5;
+  const REVEAL_SECONDS = 3.2;
+
+  // Calibrated for demo-portrait.jpeg (959x1599)
+  const DEMO_SETTINGS = {
+    eyes: [
+      { x: 0.65, y: 0.345, w: 0.08, h: 0.032 },
+      { x: 0.835, y: 0.36, w: 0.08, h: 0.032 }
+    ],
+    face: { x: 0.735, y: 0.39, w: 0.21, h: 0.14 },
+    wind: { x: -0.7, y: -0.15 }
+  };
+
+  // Generic centered fallback for user-uploaded portraits
+  const GENERIC_SETTINGS = {
+    eyes: [],
+    face: { x: 0.5, y: 0.42, w: 0.2, h: 0.24 },
+    wind: { x: 0.8, y: -0.15 }
+  };
+
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const smooth = (a, b, x) => {
+    const t = clamp((x - a) / (b - a), 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+  const easeOutQuart = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 4);
+  const hash = (a, b, c = 0) => {
+    const s = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453;
+    return s - Math.floor(s);
+  };
+  const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
+  // Top-layer exit animation detection (modern-web-guidance)
+  let supportsDisplayTransition;
+  function canTransitionDisplay() {
+    if (supportsDisplayTransition !== undefined) return supportsDisplayTransition;
+    if (!window.CSS?.supports?.("transition-behavior", "allow-discrete") || !document.body) {
+      return false;
+    }
+    const probe = document.createElement("div");
+    probe.style.cssText = "transition: display 1s allow-discrete !important; display: block;";
+    document.body.appendChild(probe);
+    getComputedStyle(probe).display;
+    probe.style.display = "none";
+    supportsDisplayTransition = getComputedStyle(probe).display === "block";
+    probe.remove();
+    return supportsDisplayTransition;
+  }
+
+  function supportsTopLayerExit() {
+    return window.CSS?.supports?.("overlay", "auto") && canTransitionDisplay();
+  }
+
+  class AsciiPortraitViewer {
+    constructor() {
+      this.dialog = null;
+      this.canvas = null;
+      this.ctx = null;
+      this.titleEl = null;
+      this.themeBtn = null;
+      this.modeBtn = null;
+
+      this.bloom = document.createElement("canvas");
+      this.bctx = this.bloom.getContext("2d");
+
+      this.theme = localStorage.getItem("ascii-studio-theme") || "dark";
+      this.colorMode = localStorage.getItem("ascii-studio-color") || "color";
+      this.reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+      this.image = null;
+      this.currentSrc = "";
+      this.builtSizeKey = "";
+      this.recipientName = "";
+      this.settings = DEMO_SETTINGS;
+
+      this.cells = [];
+      this.drawCells = [];
+      this.grid = [];
+      this.eyes = [];
+      this.cols = 0;
+      this.rows = 0;
+      this.cellW = 0;
+      this.cellH = 0;
+      this.offsetX = 0;
+      this.offsetY = 0;
+      this.stage = { x: 0, y: 0, w: 0, h: 0 };
+      this.bg = { cols: 0, rows: 0, w: 0, h: 0, skip: null };
+      this.mouseRadius = 180;
+      this.grain = null;
+
+      this.mouse = { x: 0, y: 0, sx: 0, sy: 0, active: false, presence: 0 };
+      this.gaze = { x: 0, y: 0 };
+      this.ripples = [];
+      this.dust = Array.from({ length: 75 }, () => ({
+        x: Math.random(),
+        y: Math.random(),
+        s: 0.25 + Math.random() * 0.85,
+        p: Math.random() * 6.283
+      }));
+
+      this.startTime = null;
+      this.rafId = null;
+      this.isOpen = false;
+      this.openSession = 0;
+      this.resizeTimer = null;
+      this.bound = false;
+    }
+
+    initDOM() {
+      if (this.bound) return true;
+      this.dialog = document.getElementById("ascii-portrait-dialog");
+      this.canvas = document.getElementById("ascii-portrait-canvas");
+      if (!this.dialog || !this.canvas) return false;
+
+      this.ctx = this.canvas.getContext("2d", { alpha: false });
+      this.titleEl = document.getElementById("ascii-dialog-title");
+      this.themeBtn = document.getElementById("btn-ascii-theme");
+      this.modeBtn = document.getElementById("btn-ascii-mode");
+
+      const closeBtn = document.getElementById("btn-close-ascii");
+      const replayBtn = document.getElementById("btn-ascii-replay");
+      const saveBtn = document.getElementById("btn-ascii-save");
+
+      if (closeBtn) closeBtn.addEventListener("click", () => this.close());
+      if (replayBtn) replayBtn.addEventListener("click", () => this.replay());
+      if (this.themeBtn) this.themeBtn.addEventListener("click", () => this.toggleTheme());
+      if (this.modeBtn) this.modeBtn.addEventListener("click", () => this.toggleColorMode());
+      if (saveBtn) saveBtn.addEventListener("click", () => this.saveSnapshot());
+
+      this.dialog.addEventListener("cancel", (e) => {
+        e.preventDefault();
+        this.close();
+      });
+
+      this.dialog.addEventListener("close", () => {
+        this.isOpen = false;
+        this.openSession++;
+        this.stopLoop();
+        this.dialog.removeAttribute("data-ready");
+        this.dialog.returnValue = "";
+      });
+
+      const setPointer = (x, y) => {
+        if (!this.mouse.active && this.mouse.presence < 0.05) {
+          this.mouse.sx = x;
+          this.mouse.sy = y;
+        }
+        this.mouse.x = x;
+        this.mouse.y = y;
+        this.mouse.active = true;
+      };
+
+      this.canvas.addEventListener("pointermove", (e) => setPointer(e.clientX, e.clientY));
+      this.canvas.addEventListener("pointerleave", () => { this.mouse.active = false; });
+      this.canvas.addEventListener("pointerdown", (e) => {
+        setPointer(e.clientX, e.clientY);
+        const nowSec = this.startTime === null ? 0 : (performance.now() - this.startTime) / 1000;
+        this.ripples.push({ x: e.clientX, y: e.clientY, t: nowSec });
+      });
+
+      window.addEventListener("resize", () => {
+        if (!this.isOpen) return;
+        clearTimeout(this.resizeTimer);
+        this.resizeTimer = setTimeout(() => this.build(), 140);
+      });
+
+      this.syncUIState();
+      this.bound = true;
+      return true;
+    }
+
+    syncUIState() {
+      if (!this.dialog) return;
+      this.dialog.dataset.asciiTheme = this.theme;
+      if (this.themeBtn) {
+        this.themeBtn.querySelector("[data-label]").textContent =
+          this.theme === "dark" ? "Light Paper" : "Dark Studio";
+      }
+      if (this.modeBtn) {
+        this.modeBtn.querySelector("[data-label]").textContent =
+          this.colorMode === "color" ? "Monochrome" : "True Color";
+      }
+    }
+
+    async open({ photoSrc = "demo-portrait.jpeg", recipientName = "" } = {}) {
+      if (!this.initDOM()) return;
+
+      const session = ++this.openSession;
+      this.recipientName = recipientName;
+      if (this.titleEl) {
+        this.titleEl.textContent = recipientName
+          ? `ASCII Portrait • ${recipientName}`
+          : "Generative ASCII Portrait";
+      }
+
+      const isDefaultDemo = photoSrc === "demo-portrait.jpeg";
+      this.settings = isDefaultDemo ? DEMO_SETTINGS : GENERIC_SETTINGS;
+
+      this.dialog.removeAttribute("data-closing");
+      this.dialog.removeAttribute("data-ready");
+      if (!this.dialog.open) {
+        this.dialog.showModal();
+      }
+      this.isOpen = true;
+      this.mouse.active = false;
+      this.mouse.presence = 0;
+      this.ripples = [];
+
+      // Let the modal's CSS entry transition run smoothly before building the character grid
+      await nextFrame();
+      await nextFrame();
+      if (session !== this.openSession || !this.isOpen) return;
+
+      const resolvedSrc = await this.resolveImageSrc(photoSrc);
+      if (session !== this.openSession || !this.isOpen) return;
+
+      const sizeKey = `${window.innerWidth}x${window.innerHeight}`;
+      if (resolvedSrc !== this.currentSrc || !this.image) {
+        await this.loadImage(resolvedSrc);
+      } else if (this.builtSizeKey !== sizeKey || !this.cells.length) {
+        this.build();
+      }
+      if (session !== this.openSession || !this.isOpen) return;
+
+      this.startTime = null;
+      this.dialog.setAttribute("data-ready", "true");
+      this.startLoop();
+    }
+
+    async close() {
+      if (!this.dialog || !this.dialog.open) return;
+      if (!supportsTopLayerExit()) {
+        this.dialog.setAttribute("data-closing", "");
+        const animations = this.dialog.getAnimations({ subtree: true });
+        if (animations.length > 0) {
+          await Promise.race([
+            Promise.allSettled(animations.map((a) => a.finished)),
+            new Promise((r) => setTimeout(r, 1500))
+          ]);
+        }
+        if (!this.dialog.hasAttribute("data-closing")) return;
+        this.dialog.removeAttribute("data-closing");
+      }
+      this.dialog.close();
+    }
+
+    replay() {
+      this.startTime = null;
+      this.ripples = [];
+    }
+
+    toggleTheme() {
+      this.theme = this.theme === "dark" ? "paper" : "dark";
+      localStorage.setItem("ascii-studio-theme", this.theme);
+      this.syncUIState();
+      if (this.cells.length) this.applyTheme();
+    }
+
+    toggleColorMode() {
+      this.colorMode = this.colorMode === "color" ? "mono" : "color";
+      localStorage.setItem("ascii-studio-color", this.colorMode);
+      this.syncUIState();
+      if (this.cells.length) this.applyTheme();
+    }
+
+    saveSnapshot() {
+      if (!this.canvas || !this.stage.w) return;
+      const dpr = this.canvas.width / (window.innerWidth || 1);
+      const out = document.createElement("canvas");
+      out.width = Math.round(this.stage.w * dpr);
+      out.height = Math.round(this.stage.h * dpr);
+      out.getContext("2d").drawImage(
+        this.canvas,
+        this.stage.x * dpr,
+        this.stage.y * dpr,
+        out.width,
+        out.height,
+        0,
+        0,
+        out.width,
+        out.height
+      );
+      const safeName = (this.recipientName || "portrait")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "");
+      const link = document.createElement("a");
+      link.download = `ascii-portrait-${safeName || "studio"}.png`;
+      link.href = out.toDataURL("image/png");
+      link.click();
+    }
+
+    resolveImageSrc(src) {
+      if (src !== "demo-portrait.jpeg" || window.location.protocol !== "file:") {
+        return Promise.resolve(src);
+      }
+      if (window.DEMO_PORTRAIT_DATA_URI) {
+        return Promise.resolve(window.DEMO_PORTRAIT_DATA_URI);
+      }
+      return new Promise((resolve) => {
+        const s = document.createElement("script");
+        s.src = "demo-portrait-data.js";
+        s.onload = () => resolve(window.DEMO_PORTRAIT_DATA_URI || src);
+        s.onerror = () => resolve(src);
+        document.head.appendChild(s);
+      });
+    }
+
+    loadImage(src) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        img.onload = async () => {
+          if (typeof img.decode === "function") {
+            try { await img.decode(); } catch { /* ignore decode warning */ }
+          }
+          this.image = img;
+          this.currentSrc = src;
+          this.build();
+          resolve();
+        };
+        img.onerror = () => resolve();
+        img.src = src;
+      });
+    }
+
+    build() {
+      if (!this.canvas || !this.ctx) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const W = window.innerWidth;
+      const H = window.innerHeight;
+      this.builtSizeKey = `${W}x${H}`;
+      this.canvas.width = W * dpr;
+      this.canvas.height = H * dpr;
+      this.canvas.style.width = W + "px";
+      this.canvas.style.height = H + "px";
+      this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      this.stage = { x: 0, y: 0, w: W, h: H };
+
+      if (!this.image) return;
+
+      const imgAspect = this.image.width / this.image.height;
+      const portraitH = W >= H
+        ? this.stage.h * (imgAspect > 1 ? 0.96 : 1.04)
+        : Math.min(this.stage.h * 0.86, (this.stage.w * 0.94) / imgAspect);
+
+      this.rows = clamp(Math.round(portraitH / CHAR_SIZE), 42, 130);
+      this.cols = Math.round((this.rows * imgAspect) / CHAR_ASPECT);
+      this.cellH = portraitH / this.rows;
+      this.cellW = this.cellH * CHAR_ASPECT;
+      this.offsetX = this.stage.x + (this.stage.w - this.cols * this.cellW) / 2;
+      this.offsetY = W >= H
+        ? this.stage.y + this.stage.h * 0.03
+        : this.stage.y + (this.stage.h - this.rows * this.cellH) / 2;
+      this.mouseRadius = Math.max(100, this.stage.h * 0.16);
+
+      const off = document.createElement("canvas");
+      off.width = this.cols;
+      off.height = this.rows;
+      const octx = off.getContext("2d", { willReadFrequently: true });
+      octx.imageSmoothingQuality = "high";
+      octx.drawImage(this.image, 0, 0, this.cols, this.rows);
+
+      let px;
+      try {
+        px = octx.getImageData(0, 0, this.cols, this.rows).data;
+      } catch {
+        if (window.DEMO_PORTRAIT_DATA_URI && this.currentSrc !== window.DEMO_PORTRAIT_DATA_URI) {
+          this.loadImage(window.DEMO_PORTRAIT_DATA_URI);
+        }
+        return;
+      }
+
+      const rows = this.rows;
+      const cols = this.cols;
+      const total = rows * cols;
+      const lumBuf = new Float32Array(total);
+      for (let i = 0; i < total; i++) {
+        const j = i * 4;
+        lumBuf[i] = (0.299 * px[j] + 0.587 * px[j + 1] + 0.114 * px[j + 2]) / 255;
+      }
+
+      // Separable O(rows * cols) box blur (9x5 window) for fast local contrast
+      const horiz = new Float32Array(total);
+      const meanBuf = new Float32Array(total);
+      for (let r = 0; r < rows; r++) {
+        const rowBase = r * cols;
+        for (let c = 0; c < cols; c++) {
+          let sum = 0;
+          for (let dx = -4; dx <= 4; dx++) {
+            sum += lumBuf[rowBase + clamp(c + dx, 0, cols - 1)];
+          }
+          horiz[rowBase + c] = sum / 9;
+        }
+      }
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          let sum = 0;
+          for (let dy = -2; dy <= 2; dy++) {
+            sum += horiz[clamp(r + dy, 0, rows - 1) * cols + c];
+          }
+          meanBuf[r * cols + c] = sum / 5;
+        }
+      }
+
+      const isBackdrop = (c, r) => {
+        const idx = r * cols + c;
+        const j = idx * 4;
+        if (px[j + 3] < 200) return true;
+        const sat = Math.max(px[j], px[j + 1], px[j + 2]) - Math.min(px[j], px[j + 1], px[j + 2]);
+        return lumBuf[idx] > 0.85 && sat < 26;
+      };
+
+      const bgMask = new Uint8Array(total);
+      const stack = [];
+      for (let c = 0; c < cols; c++) stack.push(c, 0, c, rows - 1);
+      for (let r = 0; r < rows; r++) stack.push(0, r, cols - 1, r);
+      while (stack.length) {
+        const r = stack.pop();
+        const c = stack.pop();
+        if (c < 0 || r < 0 || c >= cols || r >= rows || bgMask[r * cols + c] || !isBackdrop(c, r)) continue;
+        bgMask[r * cols + c] = 1;
+        stack.push(c + 1, r, c - 1, r, c, r + 1, c, r - 1);
+      }
+      const bgAt = (c, r) => (c < 0 || r < 0 || c >= cols || r >= rows ? r < rows : bgMask[r * cols + c]);
+
+      const face = this.settings.face || GENERIC_SETTINGS.face;
+      const fcx = face.x * cols;
+      const fcy = face.y * rows;
+      this.cells = [];
+      this.grid = Array.from({ length: rows }, () => new Array(cols).fill(null));
+
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const idx = r * cols + c;
+          const i = idx * 4;
+          if (bgAt(c, r) || bgAt(c - 1, r) || bgAt(c + 1, r) || bgAt(c, r - 1) || bgAt(c, r + 1)) continue;
+          const R = px[i], G = px[i + 1], B = px[i + 2];
+          const base = lumBuf[idx];
+          const detail = base - meanBuf[idx];
+          const lum = clamp(base + detail * 1.55, 0, 1);
+
+          const cell = { c, r, R, G, B, lum };
+          const fd = Math.hypot((c - fcx) / (face.w * cols), (r - fcy) / (face.h * rows));
+          cell.hair = fd > 1 && lum < 0.32
+            ? clamp((fd - 1) * 1.35, 0, 1) * smooth(fcy - face.h * rows, rows * 0.72, r)
+            : 0;
+          cell.body = r / rows;
+          cell.delay = 0.25 + clamp(fd / 3.0, 0, 1) * (REVEAL_SECONDS - 1.15) + hash(c, r) * 0.5;
+          cell.seed = hash(r, c, 7);
+
+          if (cell.hair) {
+            const strand = Math.floor((c + Math.sin(r * 0.08) * 2.5) / 1.5);
+            cell.sPhase = hash(strand, 1) * 6.283;
+            cell.sSpeed = 0.6 + hash(strand, 2) * 0.8;
+            cell.strand = strand;
+            cell.windSide = smooth(face.x - 0.15, face.x + 0.25, c / cols);
+          }
+
+          this.cells.push(cell);
+          this.grid[r][c] = cell;
+        }
+      }
+
+      // Backdrop grid (lighter density for smooth 60-120fps)
+      this.bg.h = this.cellH * 2.3;
+      this.bg.w = this.bg.h * CHAR_ASPECT;
+      this.bg.cols = Math.ceil(this.stage.w / this.bg.w);
+      this.bg.rows = Math.ceil(this.stage.h / this.bg.h);
+      this.bg.skip = new Uint8Array(this.bg.cols * this.bg.rows);
+      for (let r = 0; r < this.bg.rows; r++) {
+        for (let c = 0; c < this.bg.cols; c++) {
+          const gc = Math.floor((this.stage.x + (c + 0.5) * this.bg.w - this.offsetX) / this.cellW);
+          const gr = Math.floor((this.stage.y + (r + 0.5) * this.bg.h - this.offsetY) / this.cellH);
+          if (this.grid[gr] && this.grid[gr][gc]) this.bg.skip[r * this.bg.cols + c] = 1;
+        }
+      }
+
+      // Contrast stretch
+      const sorted = this.cells.map((k) => k.lum).sort((a, b) => a - b);
+      const lo = sorted[Math.floor(sorted.length * 0.03)] || 0;
+      const hi = sorted[Math.floor(sorted.length * 0.97)] || 1;
+      for (const k of this.cells) {
+        k.lum = clamp((k.lum - lo) / (hi - lo || 1), 0, 1);
+      }
+
+      // Soft edge feathering
+      const FEATHER = Math.round(54 / this.cellH);
+      const dist = new Float32Array(total).fill(FEATHER);
+      const queue = [];
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const idx = r * cols + c;
+          if (bgMask[idx]) {
+            dist[idx] = 0;
+            queue.push(idx);
+          } else {
+            const edge = Math.min(c + 1, cols - c, r + 1, rows - r);
+            if (edge < FEATHER) {
+              dist[idx] = edge;
+              queue.push(idx);
+            }
+          }
+        }
+      }
+      for (let q = 0; q < queue.length; q++) {
+        const idx = queue[q];
+        const c = idx % cols;
+        const r = (idx / cols) | 0;
+        const d = dist[idx] + 1;
+        if (d >= FEATHER) continue;
+        const neighbors = [
+          c > 0 ? idx - 1 : -1,
+          c < cols - 1 ? idx + 1 : -1,
+          r > 0 ? idx - cols : -1,
+          r < rows - 1 ? idx + cols : -1
+        ];
+        for (const j of neighbors) {
+          if (j >= 0 && dist[j] > d) {
+            dist[j] = d;
+            queue.push(j);
+          }
+        }
+      }
+      for (const k of this.cells) {
+        const f = smooth(0, FEATHER, dist[k.r * cols + k.c]);
+        k.fade = f;
+        k.qFade = Math.max(0.05, Math.round(f * 20) / 20);
+        if (k.hair) {
+          const loose = f < 0.9;
+          const active = hash(k.strand, 4) > 0.72 || (loose && hash(k.strand, 5) > 0.42);
+          k.sAmp = active ? (0.55 + hash(k.strand, 3) * 0.85) * (0.35 + 0.65 * k.windSide) : 0.08;
+        }
+      }
+
+      this.addFlyaways();
+      this.applyTheme();
+      this.buildEyes();
+    }
+
+    addFlyaways() {
+      const SUB = 4;
+      const w = this.cols * SUB;
+      const h = this.rows * SUB;
+      const hi = document.createElement("canvas");
+      hi.width = w;
+      hi.height = h;
+      const hctx = hi.getContext("2d", { willReadFrequently: true });
+      hctx.drawImage(this.image, 0, 0, w, h);
+      const d = hctx.getImageData(0, 0, w, h).data;
+      const dark = new Uint8Array(w * h);
+      for (let i = 0; i < w * h; i++) {
+        const j = i * 4;
+        if (d[j + 3] < 128) continue;
+        if ((0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2]) / 255 < 0.8) dark[i] = 1;
+      }
+
+      const face = this.settings.face || GENERIC_SETTINGS.face;
+      for (let r = 0; r < this.rows; r++) {
+        for (let c = 0; c < this.cols; c++) {
+          if (this.grid[r][c]) continue;
+          let touching = false;
+          for (let y = r - 1; y <= r + 1 && !touching; y++) {
+            for (let x = c - 1; x <= c + 1; x++) {
+              if (this.grid[y]?.[x]) {
+                touching = true;
+                break;
+              }
+            }
+          }
+          if (touching) continue;
+
+          let n = 0, R = 0, G = 0, B = 0;
+          for (let y = r * SUB; y < (r + 1) * SUB; y++) {
+            for (let x = c * SUB; x < (c + 1) * SUB; x++) {
+              const i = y * w + x;
+              if (dark[i]) {
+                n++;
+                R += d[i * 4];
+                G += d[i * 4 + 1];
+                B += d[i * 4 + 2];
+              }
+            }
+          }
+          const cover = n / (SUB * SUB);
+          if (cover < 0.06 || cover > 0.55) continue;
+
+          let m = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
+          for (let y = (r - 1) * SUB; y < (r + 2) * SUB; y++) {
+            for (let x = (c - 1) * SUB; x < (c + 2) * SUB; x++) {
+              if (x < 0 || y < 0 || x >= w || y >= h || !dark[y * w + x]) continue;
+              const X = x * CHAR_ASPECT;
+              const Y = y;
+              m++;
+              sx += X;
+              sy += Y;
+              sxx += X * X;
+              syy += Y * Y;
+              sxy += X * Y;
+            }
+          }
+          const mx = sx / m;
+          const my = sy / m;
+          const cxx = sxx / m - mx * mx;
+          const cyy = syy / m - my * my;
+          const cxy = sxy / m - mx * my;
+          const angle = 0.5 * Math.atan2(2 * cxy, cxx - cyy);
+          const spread = Math.sqrt((cxx - cyy) ** 2 + 4 * cxy * cxy) / (cxx + cyy + 1e-6);
+          let ch = "~";
+          if (spread > 0.35) {
+            const a = ((angle % Math.PI) + Math.PI) % Math.PI;
+            ch = a < Math.PI / 8 || a > (7 * Math.PI) / 8
+              ? "-"
+              : a < (3 * Math.PI) / 8
+                ? "\\"
+                : a < (5 * Math.PI) / 8
+                  ? "|"
+                  : "/";
+          }
+          const strand = Math.floor((c + Math.sin(r * 0.08) * 2.5) / 1.5);
+          const fade = clamp(cover * 2.2, 0.25, 0.85);
+          this.cells.push({
+            c,
+            r,
+            R: R / n,
+            G: G / n,
+            B: B / n,
+            lum: 0.3,
+            wisp: ch,
+            fade,
+            qFade: Math.max(0.05, Math.round(fade * 20) / 20),
+            hair: 1,
+            strand,
+            body: r / this.rows,
+            sPhase: hash(strand, 1) * 6.283,
+            sSpeed: 0.6 + hash(strand, 2) * 0.8,
+            sAmp: (0.7 + hash(strand, 3) * 0.8) * (0.4 + 0.6 * smooth(face.x - 0.15, face.x + 0.25, c / this.cols)),
+            delay: 0.25 + (REVEAL_SECONDS - 1.15) + hash(c, r) * 0.5,
+            seed: hash(r, c, 7)
+          });
+        }
+      }
+    }
+
+    applyTheme() {
+      const dark = this.theme === "dark";
+      const mono = this.colorMode === "mono";
+
+      for (const cell of this.cells) {
+        const { lum, R, G, B } = cell;
+        const n = clamp(((dark ? lum : 1 - lum) - 0.04) / 0.92, 0, 1);
+        const ink = (0.2 + 0.8 * Math.pow(n, 0.85)) * (0.45 + 0.55 * cell.fade);
+        cell.ink = ink;
+        cell.ch = cell.wisp || RAMP[clamp(Math.round(ink * (RAMP.length - 1)), 0, RAMP.length - 1)];
+
+        if (mono) {
+          const v = dark ? Math.round(90 + ink * 165) : Math.round(135 - ink * 120);
+          const q = (v >> 3) << 3;
+          cell.color = `rgb(${q},${q},${Math.min(255, q + (dark ? 8 : 0))})`;
+        } else {
+          const grey = (R + G + B) / 3;
+          const sat = 1.32;
+          let r = grey + (R - grey) * sat;
+          let g = grey + (G - grey) * sat;
+          let b = grey + (B - grey) * sat;
+          const m = Math.max(r, g, b, 1);
+          const value = dark ? 120 + ink * 135 : 110 - ink * 100;
+          // Quantize RGB slightly (16-level buckets) to batch canvas fillStyle state changes
+          r = (clamp((r / m) * value, 0, 255) & 0xf0);
+          g = (clamp((g / m) * value, 0, 255) & 0xf0);
+          b = (clamp((b / m) * value, 0, 255) & 0xf0);
+          cell.color = `rgb(${r},${g},${b})`;
+        }
+      }
+
+      // Sort draw order by color + alpha to minimize canvas state churn during 60-120fps reveal
+      this.drawCells = this.cells.slice().sort((a, b) => {
+        if (a.color < b.color) return -1;
+        if (a.color > b.color) return 1;
+        return a.qFade - b.qFade;
+      });
+
+      const grainCanvas = document.createElement("canvas");
+      grainCanvas.width = 160;
+      grainCanvas.height = 160;
+      const gctx = grainCanvas.getContext("2d");
+      const img = gctx.createImageData(160, 160);
+      for (let i = 0; i < img.data.length; i += 4) {
+        const v = Math.random() * 255;
+        img.data[i] = v;
+        img.data[i + 1] = v;
+        img.data[i + 2] = v;
+        img.data[i + 3] = 255;
+      }
+      gctx.putImageData(img, 0, 0);
+      this.grain = this.ctx.createPattern(grainCanvas, "repeat");
+    }
+
+    buildEyes() {
+      this.eyes = (this.settings.eyes || []).map((e) => {
+        const cx = e.x * this.cols;
+        const cy = e.y * this.rows;
+        const rx = (e.w * this.cols) / 2;
+        const ry = Math.max((e.h * this.rows) / 2, 1.5);
+        const list = [];
+        for (let r = Math.floor(cy - ry); r <= Math.ceil(cy + ry); r++) {
+          for (let c = Math.floor(cx - rx); c <= Math.ceil(cx + rx); c++) {
+            const cell = this.grid[r] && this.grid[r][c];
+            if (!cell) continue;
+            const u = (c - cx) / rx;
+            const v = (r - cy) / ry;
+            if (u * u + v * v <= 1) {
+              cell.eye = { u, v };
+              list.push(cell);
+            }
+          }
+        }
+        const lid = this.grid[Math.round(cy - ry - 1.5)]?.[Math.round(cx)] || list[0];
+        for (const cell of list) cell.eye.lid = lid;
+        return { cells: list, cx, cy, rx, ry };
+      });
+    }
+
+    blinkAmount(t) {
+      const period = 4.2;
+      const n = Math.floor(t / period);
+      const local = t - n * period - hash(n, 3) * 1.5;
+      const one = (x) => (x > 0 && x < 0.22 ? Math.sin((x / 0.22) * Math.PI) : 0);
+      return Math.max(one(local), hash(n, 9) > 0.7 ? one(local - 0.3) : 0);
+    }
+
+    startLoop() {
+      if (this.rafId !== null) return;
+      const tick = (now) => {
+        if (!this.isOpen) {
+          this.rafId = null;
+          return;
+        }
+        if (this.startTime === null) this.startTime = now;
+        this.frame(now);
+        this.rafId = requestAnimationFrame(tick);
+      };
+      this.rafId = requestAnimationFrame(tick);
+    }
+
+    stopLoop() {
+      if (this.rafId !== null) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = null;
+      }
+    }
+
+    frame(now) {
+      const ctx = this.ctx;
+      const W = window.innerWidth;
+      const H = window.innerHeight;
+      const t = (now - this.startTime) / 1000;
+      const motion = this.reduceMotion ? 0.2 : 1;
+      const dark = this.theme === "dark";
+      const S = this.stage;
+
+      ctx.fillStyle = dark ? "#06070b" : "#f4f4f6";
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(S.x, S.y, S.w, S.h);
+      ctx.clip();
+
+      if (!this.drawCells.length) {
+        ctx.restore();
+        return;
+      }
+
+      this.mouse.sx += (this.mouse.x - this.mouse.sx) * 0.14;
+      this.mouse.sy += (this.mouse.y - this.mouse.sy) * 0.14;
+      this.mouse.presence += ((this.mouse.active ? 1 : 0) - this.mouse.presence) * 0.06;
+
+      this.drawBackdrop(t, motion, dark);
+
+      const face = this.settings.face || GENERIC_SETTINGS.face;
+      const eyeY = this.eyes.length ? this.eyes[0].cy / this.rows : face.y;
+      const intro = easeOutQuart(t / (REVEAL_SECONDS + 1.4));
+      const fx = this.offsetX + face.x * this.cols * this.cellW;
+      const fy = this.offsetY + (eyeY + (face.y - eyeY) * intro) * this.rows * this.cellH;
+      const zoom =
+        (1 + (1 - intro) * 0.75 * motion) *
+        (1 + motion * 0.04 * smooth(REVEAL_SECONDS, REVEAL_SECONDS + 5, t) * (0.5 - 0.5 * Math.cos(t * 0.14)));
+      const driftX = Math.sin(t * 0.21) * 6.5 * motion;
+      const driftY = Math.cos(t * 0.17) * 4 * motion;
+      const breathe = Math.sin(t * 1.25) * motion;
+
+      ctx.save();
+      ctx.translate(fx + driftX, fy + driftY);
+      ctx.scale(zoom, zoom);
+      ctx.translate(-fx, -fy);
+
+      const toWorld = (sx, sy) => [(sx - fx - driftX) / zoom + fx, (sy - fy - driftY) / zoom + fy];
+      const [mx, my] = toWorld(this.mouse.sx, this.mouse.sy);
+      const R = this.mouseRadius / zoom;
+      const pres = this.mouse.presence;
+
+      if (pres > 0.01) {
+        const spot = ctx.createRadialGradient(mx, my, 0, mx, my, R * 1.3);
+        spot.addColorStop(0, dark ? `rgba(255,255,255,${0.12 * pres})` : `rgba(255,255,255,${0.48 * pres})`);
+        spot.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = spot;
+        ctx.fillRect(mx - R * 1.3, my - R * 1.3, R * 2.6, R * 2.6);
+      }
+
+      const eyeMidX = this.offsetX + (this.eyes.length ? this.eyes.reduce((s, e) => s + e.cx, 0) / this.eyes.length : 0) * this.cellW;
+      const eyeMidY = this.offsetY + (this.eyes.length ? this.eyes[0].cy : 0) * this.cellH;
+      const wanderX = Math.sin(t * 0.4) * 0.35;
+      const wanderY = Math.sin(t * 0.3) * 0.18;
+      const targetX = wanderX + (clamp((mx - eyeMidX) / 300, -1, 1) - wanderX) * pres;
+      const targetY = wanderY + (clamp((my - eyeMidY) / 300, -1, 1) - wanderY) * pres;
+      this.gaze.x += (targetX - this.gaze.x) * 0.08;
+      this.gaze.y += (targetY - this.gaze.y) * 0.08;
+
+      const blink = this.blinkAmount(t);
+      const wind = this.settings.wind || { x: 1, y: 0 };
+      const chestX = this.offsetX + this.cols * this.cellW * 0.5;
+
+      for (let i = this.ripples.length - 1; i >= 0; i--) {
+        if (t - this.ripples[i].t > 2.4) this.ripples.splice(i, 1);
+      }
+      const rippleWorld = this.ripples.map((rp) => {
+        const [x, y] = toWorld(rp.x, rp.y);
+        return { x, y, age: t - rp.t };
+      });
+
+      ctx.font = `bold ${this.cellH * 1.1}px ${FONT}`;
+      ctx.textBaseline = "top";
+      let lastColor = "";
+      let lastAlpha = -1;
+      const glowing = [];
+      const hasRipples = rippleWorld.length > 0;
+      const hasPointer = pres > 0.01;
+      const R2 = R * R;
+
+      for (const cell of this.drawCells) {
+        const rawP = (t - cell.delay) / 0.75;
+        if (rawP <= 0) continue;
+
+        let ch = cell.ch;
+        let color = cell.color;
+        let alpha = cell.qFade;
+        if (rawP < 1) {
+          const easeP = rawP * rawP * (3 - 2 * rawP);
+          alpha = Math.round(cell.fade * easeP * 16) / 16;
+          if (alpha <= 0) continue;
+          ch = SCRAMBLE[Math.floor(t * 28 + cell.seed * 100) % SCRAMBLE.length];
+        }
+
+        let x = this.offsetX + cell.c * this.cellW;
+        let y = this.offsetY + cell.r * this.cellH;
+        let glow = 0;
+
+        const lower = smooth(0.45, 1, cell.body);
+        y -= breathe * 3.0 * lower;
+        x += (x - chestX) * 0.0055 * breathe * lower + Math.sin(t * 0.55) * 1.4 * lower * motion;
+
+        if (cell.hair) {
+          const w = cell.hair * motion * cell.sAmp;
+          const sp = cell.sSpeed;
+          const ph = cell.sPhase;
+          const gust = Math.pow(0.5 + 0.5 * Math.sin(t * sp + ph - cell.r * 0.09), 2);
+          const flutter = Math.sin(t * sp * 3.1 + cell.r * 0.35 + ph * 2) * 0.24;
+          x += (wind.x * gust * 2.2 + flutter) * w * this.cellW;
+          y += wind.y * gust * 2.2 * w * this.cellH * 0.6;
+        }
+
+        if (cell.eye && rawP >= 1 && cell.eye.lid) {
+          const src = this.grid[cell.r - Math.round(this.gaze.y)]?.[cell.c - Math.round(this.gaze.x * 2)];
+          if (src && src.eye && Math.abs(cell.eye.u) < 0.85) {
+            ch = src.ch;
+            color = src.color;
+          }
+          const lidLine = -1 + 2.2 * blink;
+          if (cell.eye.v < lidLine - 0.35) {
+            ch = cell.eye.lid.ch;
+            color = cell.eye.lid.color;
+          } else if (cell.eye.v < lidLine + 0.35 && blink > 0.05) {
+            ch = "-";
+            color = dark ? "#2a2a2a" : "#111111";
+          }
+        }
+
+        if (hasPointer) {
+          const dx = x - mx;
+          const dy = y - my;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < R2) {
+            const d = Math.sqrt(d2) || 1;
+            const f = Math.pow(1 - d2 / R2, 2) * pres;
+            const wave = Math.sin(d * 0.09 - t * 6);
+            const push = wave * f * 4.2 * motion;
+            x += (dx / d) * push;
+            y += (dy / d) * push;
+            glow = Math.max(0, wave) * f * 0.55;
+          }
+        }
+
+        if (hasRipples) {
+          for (const rp of rippleWorld) {
+            const radius = rp.age * 420;
+            const rdx = x - rp.x;
+            const rdy = y - rp.y;
+            const rd = Math.hypot(rdx, rdy);
+            const band = 1 - Math.abs(rd - radius) / 50;
+            if (band > 0) {
+              const k = band * band * (1 - rp.age / 2.4);
+              x += (rdx / (rd || 1)) * k * 10;
+              y += (rdy / (rd || 1)) * k * 10;
+              glow = Math.max(glow, k);
+            }
+          }
+        }
+
+        if (rawP >= 1 && hash(cell.c, cell.r, Math.floor(t * 4)) > 0.996) {
+          glow = Math.max(glow, 0.55);
+        }
+
+        if (ch === " ") continue;
+        if (color !== lastColor) {
+          ctx.fillStyle = color;
+          lastColor = color;
+        }
+        if (alpha !== lastAlpha) {
+          ctx.globalAlpha = alpha;
+          lastAlpha = alpha;
+        }
+        ctx.fillText(ch, x, y);
+        if (glow > 0.03) glowing.push(ch, x, y, glow * cell.fade);
+      }
+
+      ctx.fillStyle = dark ? "#ffffff" : "#000000";
+      for (let i = 0; i < glowing.length; i += 4) {
+        ctx.globalAlpha = Math.min(1, glowing[i + 3] * 0.8);
+        ctx.fillText(glowing[i], glowing[i + 1], glowing[i + 2]);
+      }
+      ctx.globalAlpha = 1;
+      ctx.restore();
+
+      if (dark) this.drawBloom(W, H);
+      this.drawLens(t, dark);
+      ctx.restore();
+    }
+
+    drawBackdrop(t, motion, dark) {
+      const ctx = this.ctx;
+      const S = this.stage;
+      ctx.font = `${this.bg.h * 0.95}px ${FONT}`;
+      ctx.textBaseline = "top";
+      ctx.fillStyle = dark ? "rgb(200,205,215)" : "rgb(90,90,98)";
+      const tm = t * motion;
+      const fade = smooth(0, 1.3, t);
+      let lastAlpha = -1;
+
+      for (let r = 0; r < this.bg.rows; r++) {
+        for (let c = 0; c < this.bg.cols; c++) {
+          if (this.bg.skip[r * this.bg.cols + c]) continue;
+          const n =
+            Math.sin(c * 0.09 + tm * 0.35) +
+            Math.sin(r * 0.15 - tm * 0.25 + c * 0.03) +
+            Math.sin((c + r) * 0.05 + tm * 0.2);
+          const v = (n + 3) / 6;
+          const u = c / this.bg.cols;
+          const w = r / this.bg.rows;
+          const beam = Math.exp(-Math.pow((u - 0.15 - w * 0.55) * 4.2, 2)) * (1 - w * 0.5);
+          const level = v * (0.35 + beam * 0.9);
+          if (level < 0.26) continue;
+          const qAlpha = Math.round(fade * clamp((level - 0.26) * (dark ? 0.85 : 0.55), 0, 0.42) * 14) / 14;
+          if (qAlpha <= 0) continue;
+          if (qAlpha !== lastAlpha) {
+            ctx.globalAlpha = qAlpha;
+            lastAlpha = qAlpha;
+          }
+          const glyph = BG_RAMP[clamp(Math.floor(level * BG_RAMP.length), 1, BG_RAMP.length - 1)];
+          ctx.fillText(glyph, S.x + c * this.bg.w, S.y + r * this.bg.h);
+        }
+      }
+      ctx.globalAlpha = 1;
+
+      ctx.fillStyle = dark ? "rgba(255,255,255,0.3)" : "rgba(0,0,0,0.18)";
+      for (const d of this.dust) {
+        const x = S.x + ((d.x + t * 0.004 * d.s) % 1) * S.w;
+        const y = S.y + ((d.y - t * 0.006 * d.s + 1) % 1) * S.h + Math.sin(t * 0.5 + d.p) * 8;
+        ctx.fillRect(x, y, d.s * 1.8, d.s * 1.8);
+      }
+    }
+
+    // Hardware bilinear downscale bloom (fast 60-120fps without CPU filter stall)
+    drawBloom(W, H) {
+      const bw = Math.max(1, Math.ceil(W / 4));
+      const bh = Math.max(1, Math.ceil(H / 4));
+      if (this.bloom.width !== bw || this.bloom.height !== bh) {
+        this.bloom.width = bw;
+        this.bloom.height = bh;
+      }
+      this.bctx.imageSmoothingEnabled = true;
+      this.bctx.imageSmoothingQuality = "high";
+      this.bctx.drawImage(this.canvas, 0, 0, bw, bh);
+
+      this.ctx.save();
+      this.ctx.globalCompositeOperation = "lighter";
+      this.ctx.imageSmoothingEnabled = true;
+      this.ctx.imageSmoothingQuality = "high";
+      this.ctx.globalAlpha = 0.32;
+      this.ctx.drawImage(this.bloom, 0, 0, W, H);
+      this.ctx.restore();
+    }
+
+    drawLens(t, dark) {
+      const ctx = this.ctx;
+      const S = this.stage;
+      const cx = S.x + S.w / 2;
+      const cy = S.y + S.h / 2;
+      const vig = ctx.createRadialGradient(cx, cy, S.h * 0.45, cx, cy, S.w * 0.68);
+      vig.addColorStop(0, "rgba(0,0,0,0)");
+      vig.addColorStop(1, dark ? "rgba(0,0,0,0.62)" : "rgba(0,0,0,0.22)");
+      ctx.fillStyle = vig;
+      ctx.fillRect(S.x, S.y, S.w, S.h);
+
+      if (this.grain) {
+        ctx.save();
+        ctx.globalAlpha = dark ? 0.04 : 0.05;
+        ctx.globalCompositeOperation = "overlay";
+        ctx.translate(Math.random() * 160, Math.random() * 160);
+        ctx.fillStyle = this.grain;
+        ctx.fillRect(S.x - 160, S.y - 160, S.w + 160, S.h + 160);
+        ctx.restore();
+      }
+
+      const fadeIn = 1 - smooth(0, 1.15, t);
+      if (fadeIn > 0) {
+        ctx.fillStyle = `rgba(6,7,11,${fadeIn})`;
+        ctx.fillRect(S.x, S.y, S.w, S.h);
+      }
+    }
+  }
+
+  window.asciiPortraitViewer = new AsciiPortraitViewer();
+})();

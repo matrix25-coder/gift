@@ -92,12 +92,12 @@
 
   // --- STAGE 1: CONSTELLATION CONNECT ---
   const STARS = [
-    { label: "2 AM Vent Queen 📞", x: 0.28, y: 0.32 },
-    { label: "Certified Chudel 👻", x: 0.50, y: 0.20 },
-    { label: "Partner in Crime 👯‍♀️", x: 0.72, y: 0.32 },
-    { label: "Unfiltered Laughs 😂", x: 0.65, y: 0.58 },
-    { label: "The Golden Heart 💛", x: 0.50, y: 0.78 },
-    { label: "Birthday Queen 👑", x: 0.35, y: 0.58 }
+    { label: "Kind & Thoughtful ✨", x: 0.28, y: 0.32 },
+    { label: "Bright Humor 😄", x: 0.50, y: 0.20 },
+    { label: "Genuine Friend 🤝", x: 0.72, y: 0.32 },
+    { label: "Positive Energy 🌟", x: 0.65, y: 0.58 },
+    { label: "Calm & Grace 🌿", x: 0.50, y: 0.78 },
+    { label: "Birthday Star ⭐", x: 0.35, y: 0.58 }
   ];
 
   let nextStarIndex = 0;
@@ -153,15 +153,15 @@
       nextStarIndex++;
       drawConstellationLines();
 
-      // Check if all connected (forming heart)
+      // Check if all connected
       if (nextStarIndex === STARS.length) {
         if (window.gameAudio) window.gameAudio.playStageClear();
-        document.getElementById("stage-1-status").innerHTML = `<span class="gold-text">✨ Bestie Constellation Linked! Key 1 Acquired 🗝️</span>`;
+        document.getElementById("stage-1-status").innerHTML = `<span class="gold-text">✨ Constellation Linked! Key 1 Acquired 🗝️</span>`;
         setTimeout(() => {
           goToStage(2);
         }, 1400);
       } else {
-        document.getElementById("stage-1-status").textContent = `Connected ${nextStarIndex} of ${STARS.length} bestie stars...`;
+        document.getElementById("stage-1-status").textContent = `Connected ${nextStarIndex} of ${STARS.length} celestial stars...`;
       }
     }
   }
@@ -310,15 +310,6 @@
 
   // --- STAGE 4: THE GRAND FINALE ---
   function initStage4() {
-    // Start Happy Birthday music box automatically
-    if (window.gameAudio) {
-      setTimeout(() => {
-        window.gameAudio.playHappyBirthday();
-        const musicBtn = document.getElementById("game-music-btn");
-        if (musicBtn) musicBtn.classList.add("playing");
-      }, 600);
-    }
-
     // Launch grand celebration confetti & fireworks
     launchCelebrationParticles();
 
@@ -563,17 +554,6 @@
     const blowBtn = document.getElementById("btn-blow-candles");
     if (blowBtn) blowBtn.addEventListener("click", blowCandles);
 
-    // Audio Toggle
-    const musicBtn = document.getElementById("game-music-btn");
-    if (musicBtn) {
-      musicBtn.addEventListener("click", () => {
-        if (!window.gameAudio) return;
-        const playing = window.gameAudio.toggleMusic();
-        musicBtn.classList.toggle("playing", playing);
-        musicBtn.innerHTML = playing ? `<span>🎵</span> Music: On` : `<span>🔇</span> Music: Off`;
-      });
-    }
-
     // Wax Seal on Letter
     const seal = document.getElementById("wax-seal-button");
     const letter = document.getElementById("birthday-letter-card");
@@ -653,6 +633,19 @@
     // Export Keepsake Polaroid
     const exportBtn = document.getElementById("btn-download-keepsake");
     if (exportBtn) exportBtn.addEventListener("click", exportKeepsake);
+
+    // Animated ASCII Portrait Modal Triggers
+    const openAsciiPortrait = () => {
+      if (!window.asciiPortraitViewer) return;
+      window.asciiPortraitViewer.open({
+        photoSrc: state.photoSrc,
+        recipientName: state.herName
+      });
+    };
+    const asciiTopBtn = document.getElementById("btn-open-ascii-top");
+    const asciiFinaleBtn = document.getElementById("btn-open-ascii-finale");
+    if (asciiTopBtn) asciiTopBtn.addEventListener("click", openAsciiPortrait);
+    if (asciiFinaleBtn) asciiFinaleBtn.addEventListener("click", openAsciiPortrait);
   }
 
   function init() {
