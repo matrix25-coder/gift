@@ -927,7 +927,41 @@
     if (asciiFinaleBtn) asciiFinaleBtn.addEventListener("click", () => openAsciiPortrait(state.polaroidSrc));
   }
 
+  function initIntroSplash() {
+    const splash = document.getElementById("intro-splash");
+    if (!splash) return;
+
+    const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const minDuration = reduceMotion ? 450 : 1950;
+    const start = performance.now();
+    let dismissed = false;
+
+    const dismiss = () => {
+      if (dismissed) return;
+      dismissed = true;
+      splash.classList.add("is-hidden");
+      splash.setAttribute("aria-hidden", "true");
+      const removeSplash = () => { splash.hidden = true; };
+      splash.addEventListener("transitionend", removeSplash, { once: true });
+      setTimeout(removeSplash, 750);
+    };
+
+    splash.addEventListener("click", () => {
+      if (performance.now() - start > 400) dismiss();
+    });
+
+    const fontsReady = document.fonts?.ready || Promise.resolve();
+    fontsReady.then(() => {
+      const remaining = Math.max(0, minDuration - (performance.now() - start));
+      setTimeout(dismiss, remaining);
+    });
+
+    // Hard fallback in case fonts promise stalls offline
+    setTimeout(dismiss, minDuration + 500);
+  }
+
   function init() {
+    initIntroSplash();
     loadSettings();
     updateDOM();
     bindEvents();
