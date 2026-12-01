@@ -12,13 +12,17 @@
   "use strict";
 
   // --- Game State ---
+  const PORTRAIT_PHOTOS = ["1.jpeg", "2.jpeg"];
   const state = {
     stage: 0,
     herName: "Nishika",
     fromName: "Tera Best Friend 👯‍♀️",
     passcode: "0212",
     passcodeHint: "Your official birthday date (DDMM - 2nd Dec) 🔐",
-    photoSrc: "demo-portrait.jpeg",
+    photoSrc: "1.jpeg",
+    polaroidIndex: 1,
+    polaroidSrc: "2.jpeg",
+    hasCustomPhoto: false,
     letterText: "Happy Birthday to my favorite Chudel & certified partner-in-crime, Nishika! 🥳💖\n\nFrom non-stop roasting, 2 AM life rants, and laughing till our stomachs hurt, to surviving every chaotic plot twist together — life would be so quiet (and boring) without your daily drama and chaos! 😂\n\nThank you for being my constant, my unpaid therapist, and the one person who always matches my exact level of madness. On your special day (Dec 2), I wish you endless happiness, glowing skin, unlimited food, big wins, and zero stress (aur haan, mera thoda kam dimaag khana aaj)! 🎂\n\nHappy Birthday, Nishika! You will always be the most iconic Chudel & best friend forever! 👑✨",
     candlesBlown: false
   };
@@ -50,6 +54,8 @@
 
     if (localStorage.getItem("quest_custom_photo")) {
       state.photoSrc = localStorage.getItem("quest_custom_photo");
+      state.polaroidSrc = state.photoSrc;
+      state.hasCustomPhoto = true;
     }
   }
 
@@ -102,9 +108,21 @@
 
   let nextStarIndex = 0;
   let canvas, ctx;
+  let constellationAnimId = null;
 
   function initStage1() {
     nextStarIndex = 0;
+    if (constellationAnimId !== null) {
+      cancelAnimationFrame(constellationAnimId);
+      constellationAnimId = null;
+    }
+
+    const wrapper = document.querySelector(".constellation-wrapper");
+    if (wrapper) {
+      wrapper.classList.remove("celebrate");
+      wrapper.querySelector(".constellation-unlock-badge")?.remove();
+    }
+
     canvas = document.getElementById("constellation-canvas");
     if (!canvas) return;
     resizeConstellation();
@@ -114,17 +132,25 @@
 
     STARS.forEach((star, idx) => {
       const node = document.createElement("button");
-      node.className = "star-node";
+      node.type = "button";
+      node.className = "star-node" + (idx === 0 ? " next-target" : "");
       node.id = `star-node-${idx}`;
       node.style.left = `${star.x * 100}%`;
       node.style.top = `${star.y * 100}%`;
+      const startBadge = idx === 0 ? `<span class="star-start-badge">START HERE</span>` : "";
       node.innerHTML = `
+        ${startBadge}
         <span class="star-sparkle">★</span>
         <span class="star-label">${star.label}</span>
       `;
       node.addEventListener("click", () => handleStarClick(idx));
       starContainer.appendChild(node);
     });
+
+    const statusEl = document.getElementById("stage-1-status");
+    if (statusEl) {
+      statusEl.innerHTML = `Start at <span class="gold-text">"${STARS[0].label}"</span>, then connect the stars clockwise ✨`;
+    }
 
     drawConstellationLines();
   }
@@ -148,7 +174,12 @@
     if (idx === nextStarIndex) {
       if (window.gameAudio) window.gameAudio.playStarChime(idx);
       const node = document.getElementById(`star-node-${idx}`);
-      if (node) node.classList.add("connected");
+      if (node) {
+        node.classList.remove("next-target");
+        node.classList.add("connected");
+        const badge = node.querySelector(".star-start-badge");
+        if (badge) badge.remove();
+      }
 
       nextStarIndex++;
       drawConstellationLines();
@@ -157,12 +188,18 @@
       if (nextStarIndex === STARS.length) {
         if (window.gameAudio) window.gameAudio.playStageClear();
         document.getElementById("stage-1-status").innerHTML = `<span class="gold-text">✨ Constellation Linked! Key 1 Acquired 🗝️</span>`;
-        setTimeout(() => {
-          goToStage(2);
-        }, 1400);
+        playConstellationCelebration(() => {
+          if (state.stage === 1) goToStage(2);
+        });
       } else {
-        document.getElementById("stage-1-status").textContent = `Connected ${nextStarIndex} of ${STARS.length} celestial stars...`;
+        const nextNode = document.getElementById(`star-node-${nextStarIndex}`);
+        if (nextNode) nextNode.classList.add("next-target");
+        document.getElementById("stage-1-status").innerHTML =
+          `Connected ${nextStarIndex} of ${STARS.length} — Next: <span class="gold-text">"${STARS[nextStarIndex].label}"</span>`;
       }
+    } else if (idx > nextStarIndex) {
+      document.getElementById("stage-1-status").innerHTML =
+        `Tap the glowing star first: <span class="gold-text">"${STARS[nextStarIndex].label}"</span> ✨`;
     }
   }
 
@@ -187,7 +224,7 @@
     for (let i = 1; i < nextStarIndex; i++) {
       ctx.lineTo(STARS[i].x * w, STARS[i].y * h);
     }
-    // If all stars connected, loop back to start to close the heart
+    // If all stars connected, loop back to start to close the constellation
     if (nextStarIndex === STARS.length) {
       ctx.lineTo(STARS[0].x * w, STARS[0].y * h);
     }
@@ -195,14 +232,183 @@
     ctx.restore();
   }
 
+  function playConstellationCelebration(onComplete) {
+    if (!canvas || !ctx) {
+      setTimeout(onComplete, 1600);
+      return;
+    }
+
+    const wrapper = document.querySelector(".constellation-wrapper");
+    if (wrapper) {
+      wrapper.classList.add("celebrate");
+      const badge = document.createElement("div");
+      badge.className = "constellation-unlock-badge";
+      badge.innerHTML = `<span class="unlock-key-icon">🗝️</span><span>Key I Unlocked!</span>`;
+      wrapper.appendChild(badge);
+    }
+
+    document.querySelectorAll("#star-nodes-container .star-node").forEach((node, idx) => {
+      node.style.setProperty("--stagger", `${idx * 70}ms`);
+    });
+
+    const rect = canvas.getBoundingClientRect();
+    const w = rect.width;
+    const h = rect.height;
+    const cx = w * 0.5;
+    const cy = h * 0.48;
+
+    const sparkColors = ["#ffd166", "#fff3b0", "#70d6ff", "#a7f3d0", "#ffffff"];
+    const sparks = [];
+    // Cute burst of twinkling mini-stars from all 6 nodes + center
+    STARS.forEach((star) => {
+      for (let i = 0; i < 5; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 0.6 + Math.random() * 1.8;
+        sparks.push({
+          x: star.x * w,
+          y: star.y * h,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 0.5,
+          size: 2.2 + Math.random() * 3.2,
+          color: sparkColors[Math.floor(Math.random() * sparkColors.length)],
+          isStar: Math.random() > 0.35,
+          phase: Math.random() * Math.PI * 2,
+          life: 1.0,
+          decay: 0.011 + Math.random() * 0.009
+        });
+      }
+    });
+    for (let i = 0; i < 16; i++) {
+      const angle = (i / 16) * Math.PI * 2 + Math.random() * 0.2;
+      const speed = 1.4 + Math.random() * 2.2;
+      sparks.push({
+        x: cx,
+        y: cy,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        size: 2.5 + Math.random() * 3.5,
+        color: sparkColors[Math.floor(Math.random() * sparkColors.length)],
+        isStar: true,
+        phase: Math.random() * Math.PI * 2,
+        life: 1.0,
+        decay: 0.01 + Math.random() * 0.008
+      });
+    }
+
+    const duration = 2050;
+    const start = performance.now();
+
+    const step = (now) => {
+      const elapsed = now - start;
+      const p = Math.min(1, elapsed / duration);
+      const closeT = Math.min(1, elapsed / 420);
+      const closeEase = 1 - Math.pow(1 - closeT, 3);
+
+      ctx.clearRect(0, 0, w, h);
+
+      // Soft inner celestial glow once closed
+      if (closeT > 0.25) {
+        const glowAlpha = Math.sin(p * Math.PI) * 0.16;
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(STARS[0].x * w, STARS[0].y * h);
+        for (let i = 1; i < STARS.length; i++) {
+          ctx.lineTo(STARS[i].x * w, STARS[i].y * h);
+        }
+        ctx.closePath();
+        ctx.fillStyle = `rgba(255, 209, 102, ${glowAlpha})`;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Expanding gentle halo ring from center
+      if (p < 0.85) {
+        const ringP = p / 0.85;
+        const ringR = 16 + ringP * Math.min(w, h) * 0.44;
+        ctx.save();
+        ctx.strokeStyle = `rgba(255, 209, 102, ${(1 - ringP) * 0.55})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Constellation lines with pulsing shimmer
+      ctx.save();
+      ctx.strokeStyle = "#ffd166";
+      ctx.lineWidth = 2.6 + Math.sin(elapsed * 0.012) * 0.6;
+      ctx.shadowColor = "#ffd166";
+      ctx.shadowBlur = 14 + Math.sin(elapsed * 0.012) * 6;
+      ctx.beginPath();
+      ctx.moveTo(STARS[0].x * w, STARS[0].y * h);
+      for (let i = 1; i < STARS.length; i++) {
+        ctx.lineTo(STARS[i].x * w, STARS[i].y * h);
+      }
+      const last = STARS[STARS.length - 1];
+      const first = STARS[0];
+      const lx = (last.x + (first.x - last.x) * closeEase) * w;
+      const ly = (last.y + (first.y - last.y) * closeEase) * h;
+      ctx.lineTo(lx, ly);
+      ctx.stroke();
+      ctx.restore();
+
+      // Cute floating mini-stars & stardust sparkles
+      for (let i = sparks.length - 1; i >= 0; i--) {
+        const s = sparks[i];
+        s.x += s.vx;
+        s.y += s.vy;
+        s.vx *= 0.97;
+        s.vy *= 0.97;
+        s.life -= s.decay;
+        if (s.life <= 0) {
+          sparks.splice(i, 1);
+          continue;
+        }
+        const twinkle = 0.55 + 0.45 * Math.sin(elapsed * 0.02 + s.phase);
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, s.life * twinkle);
+        ctx.fillStyle = s.color;
+        ctx.translate(s.x, s.y);
+        if (s.isStar) {
+          // Draw crisp 4-point cute sparkle star
+          const r = s.size;
+          ctx.beginPath();
+          ctx.moveTo(0, -r * 1.4);
+          ctx.quadraticCurveTo(0, 0, r * 1.4, 0);
+          ctx.quadraticCurveTo(0, 0, 0, r * 1.4);
+          ctx.quadraticCurveTo(0, 0, -r * 1.4, 0);
+          ctx.quadraticCurveTo(0, 0, 0, -r * 1.4);
+          ctx.fill();
+        } else {
+          ctx.beginPath();
+          ctx.arc(0, 0, s.size * 0.65, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      if (elapsed < duration) {
+        constellationAnimId = requestAnimationFrame(step);
+      } else {
+        constellationAnimId = null;
+        onComplete();
+      }
+    };
+
+    constellationAnimId = requestAnimationFrame(step);
+  }
+
   // --- STAGE 2: MEMORY FRAGMENT TILE PUZZLE ---
   let tiles = [];
   let selectedTile = null;
+  let puzzlePhotoAspect = 2304 / 4096; // Default aspect for 1.jpeg until loaded
 
   function initStage2() {
     selectedTile = null;
     const grid = document.getElementById("puzzle-grid");
     if (!grid) return;
+    grid.classList.remove("solved");
     grid.innerHTML = "";
 
     // 3x3 tiles: indices 0..8
@@ -211,6 +417,15 @@
     // Shuffle tiles (ensure not already solved)
     shuffle(tiles);
     if (isPuzzleSolved()) shuffle(tiles);
+
+    const probe = new Image();
+    probe.onload = () => {
+      if (probe.naturalWidth && probe.naturalHeight) {
+        puzzlePhotoAspect = probe.naturalWidth / probe.naturalHeight;
+        if (state.stage === 2) renderTiles();
+      }
+    };
+    probe.src = state.photoSrc;
 
     renderTiles();
   }
@@ -226,18 +441,46 @@
     const grid = document.getElementById("puzzle-grid");
     grid.innerHTML = "";
 
+    const gridAspect = 3 / 4; // Matches .puzzle-grid aspect-ratio: 3 / 4
+    const imgAspect = puzzlePhotoAspect || gridAspect;
+
     tiles.forEach((targetPos, currentIdx) => {
       const tile = document.createElement("div");
       tile.className = "puzzle-tile";
       if (targetPos === currentIdx) tile.classList.add("correct");
 
-      // Calculate background position for 3x3
       const row = Math.floor(targetPos / 3);
       const col = targetPos % 3;
-      tile.style.backgroundImage = `url('${state.photoSrc}')`;
-      tile.style.backgroundPosition = `${col * 50}% ${row * 50}%`;
-      tile.innerHTML = `<span class="tile-number">${targetPos + 1}</span>`;
 
+      const img = document.createElement("img");
+      img.className = "puzzle-tile-img";
+      img.src = state.photoSrc;
+      img.alt = "";
+
+      if (imgAspect <= gridAspect) {
+        // Portrait image: fit width across 3 columns, bias vertical crop near upper portrait
+        const imgHeightInTiles = 3 * (gridAspect / imgAspect);
+        const cropTopTiles = Math.max(0, (imgHeightInTiles - 3) * 0.16);
+        img.style.width = "300%";
+        img.style.height = "auto";
+        img.style.left = `${-col * 100}%`;
+        img.style.top = `${-(row + cropTopTiles) * 100}%`;
+      } else {
+        // Square or landscape image: fit height across 3 rows, center horizontally
+        const imgWidthInTiles = 3 * (imgAspect / gridAspect);
+        const cropLeftTiles = Math.max(0, (imgWidthInTiles - 3) * 0.5);
+        img.style.height = "300%";
+        img.style.width = "auto";
+        img.style.left = `${-(col + cropLeftTiles) * 100}%`;
+        img.style.top = `${-row * 100}%`;
+      }
+
+      const num = document.createElement("span");
+      num.className = "tile-number";
+      num.textContent = targetPos + 1;
+
+      tile.appendChild(img);
+      tile.appendChild(num);
       tile.addEventListener("click", () => handleTileClick(currentIdx));
       grid.appendChild(tile);
     });
@@ -314,8 +557,19 @@
     launchCelebrationParticles();
 
     // Setup Polaroid
+    updatePolaroidView();
+  }
+
+  function updatePolaroidView() {
     const polaroidImg = document.getElementById("finale-polaroid-img");
-    if (polaroidImg) polaroidImg.src = state.photoSrc;
+    if (polaroidImg) polaroidImg.src = state.polaroidSrc;
+
+    const switchBtn = document.getElementById("btn-switch-polaroid");
+    if (switchBtn) {
+      switchBtn.hidden = state.hasCustomPhoto;
+      const label = switchBtn.querySelector("span");
+      if (label) label.textContent = `🖼️ Switch Photo (${state.polaroidIndex + 1}/2)`;
+    }
   }
 
   // --- Ultra-Smooth Mobile-Optimized Confetti & Particle Engine ---
@@ -495,25 +749,36 @@
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => {
-      ctx.drawImage(img, margin, margin, photoW, photoH);
+      // Aspect-preserving cover crop into the Polaroid frame
+      const imgAspect = img.width / img.height;
+      const boxAspect = photoW / photoH;
+      let sx = 0, sy = 0, sw = img.width, sh = img.height;
+      if (imgAspect > boxAspect) {
+        sw = img.height * boxAspect;
+        sx = (img.width - sw) / 2;
+      } else {
+        sh = img.width / boxAspect;
+        sy = (img.height - sh) / 3.5; // Bias slightly toward upper portrait framing
+      }
+      ctx.drawImage(img, sx, sy, sw, sh, margin, margin, photoW, photoH);
 
       // Bottom handwritten typography
       ctx.font = "italic bold 38px 'Playfair Display', serif";
       ctx.fillStyle = "#ff477e";
       ctx.textAlign = "center";
-      ctx.fillText(`✨ Happy Birthday Chudel (${state.herName})! 👑👻 ✨`, W / 2, H - 150);
+      ctx.fillText(`✨ Happy Birthday ${state.herName}! ✨`, W / 2, H - 150);
 
       ctx.font = "24px 'Outfit', sans-serif";
       ctx.fillStyle = "#555566";
       ctx.fillText(`Dec 2 Special • From ${state.fromName}`, W / 2, H - 90);
 
       const link = document.createElement("a");
-      link.download = `Happy-Birthday-Chudel-Nishika.png`;
+      link.download = `Happy-Birthday-${state.herName}.png`;
       link.href = out.toDataURL("image/png");
       link.click();
-      showToast("📸 Keepsake Polaroid downloaded for Chudel!");
+      showToast("📸 Keepsake Polaroid downloaded!");
     };
-    img.src = state.photoSrc;
+    img.src = state.polaroidSrc;
   }
 
   // --- Bind All Events ---
@@ -605,7 +870,10 @@
           const reader = new FileReader();
           reader.onload = () => {
             state.photoSrc = reader.result;
+            state.polaroidSrc = reader.result;
+            state.hasCustomPhoto = true;
             localStorage.setItem("quest_custom_photo", reader.result);
+            updatePolaroidView();
             showToast("✨ Custom photo updated for her puzzle!");
           };
           reader.readAsDataURL(file);
@@ -630,22 +898,33 @@
       });
     }
 
+    // Switch Polaroid Photo (1 <-> 2)
+    const switchPolaroidBtn = document.getElementById("btn-switch-polaroid");
+    if (switchPolaroidBtn) {
+      switchPolaroidBtn.addEventListener("click", () => {
+        if (state.hasCustomPhoto) return;
+        state.polaroidIndex = (state.polaroidIndex + 1) % PORTRAIT_PHOTOS.length;
+        state.polaroidSrc = PORTRAIT_PHOTOS[state.polaroidIndex];
+        updatePolaroidView();
+      });
+    }
+
     // Export Keepsake Polaroid
     const exportBtn = document.getElementById("btn-download-keepsake");
     if (exportBtn) exportBtn.addEventListener("click", exportKeepsake);
 
     // Animated ASCII Portrait Modal Triggers
-    const openAsciiPortrait = () => {
+    const openAsciiPortrait = (preferredSrc) => {
       if (!window.asciiPortraitViewer) return;
       window.asciiPortraitViewer.open({
-        photoSrc: state.photoSrc,
+        photoSrc: preferredSrc || state.photoSrc,
         recipientName: state.herName
       });
     };
     const asciiTopBtn = document.getElementById("btn-open-ascii-top");
     const asciiFinaleBtn = document.getElementById("btn-open-ascii-finale");
-    if (asciiTopBtn) asciiTopBtn.addEventListener("click", openAsciiPortrait);
-    if (asciiFinaleBtn) asciiFinaleBtn.addEventListener("click", openAsciiPortrait);
+    if (asciiTopBtn) asciiTopBtn.addEventListener("click", () => openAsciiPortrait(state.photoSrc));
+    if (asciiFinaleBtn) asciiFinaleBtn.addEventListener("click", () => openAsciiPortrait(state.polaroidSrc));
   }
 
   function init() {

@@ -207,14 +207,19 @@
           <!-- 3. Keepsake Polaroid Frame -->
           <div class="finale-polaroid-box">
             <div class="polaroid-img-wrapper">
-              <img id="finale-polaroid-img" src="demo-portrait.jpeg" alt="Nishika Keepsake" />
+              <img id="finale-polaroid-img" src="2.jpeg" alt="Nishika Keepsake" />
             </div>
             <div class="polaroid-caption" id="polaroid-caption-text">
-              ✨ Happy Birthday, Nishika (Our Favorite Chudel)! 👑✨
+              ✨ Happy Birthday, Nishika! ✨
             </div>
-            <button id="btn-download-keepsake" class="btn-secondary" style="margin-top: 14px;">
-              <span>📸 Download Bestie Keepsake Card</span>
-            </button>
+            <div class="polaroid-actions">
+              <button type="button" id="btn-switch-polaroid" class="btn-secondary">
+                <span>🖼️ Switch Photo (2/2)</span>
+              </button>
+              <button type="button" id="btn-download-keepsake" class="btn-secondary">
+                <span>📸 Download Keepsake Card</span>
+              </button>
+            </div>
           </div>
 
           <!-- 4. Generative ASCII Portrait Studio -->
@@ -256,6 +261,10 @@
 
     <div class="ascii-hud-bottom">
       <div class="ascii-dock" role="toolbar" aria-label="ASCII Portrait Controls">
+        <button type="button" id="btn-ascii-photo" class="ascii-dock-btn">
+          <span aria-hidden="true">⇄</span>
+          <span data-label>Photo 1 / 2</span>
+        </button>
         <button type="button" id="btn-ascii-replay" class="ascii-dock-btn">
           <span aria-hidden="true">↻</span>
           <span>Replay</span>
@@ -267,6 +276,10 @@
         <button type="button" id="btn-ascii-mode" class="ascii-dock-btn">
           <span aria-hidden="true">◈</span>
           <span data-label>Monochrome</span>
+        </button>
+        <button type="button" id="btn-ascii-clarity" class="ascii-dock-btn">
+          <span aria-hidden="true">✦</span>
+          <span data-label>HD Clarity: On</span>
         </button>
         <button type="button" id="btn-ascii-save" class="ascii-dock-btn ascii-dock-btn--primary">
           <span aria-hidden="true">↓</span>

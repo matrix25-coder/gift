@@ -7,22 +7,34 @@
 (() => {
   "use strict";
 
-  const RAMP = "  .:-~=+*?!7%8@0";
+  const RAMP = " .,:;-~=+*#%@0";
   const BG_RAMP = " .,:;~-";
   const SCRAMBLE = "!<>-_\\/[]{}=+*^?#%@$&01";
   const FONT = "'JetBrains Mono', 'Courier New', ui-monospace, Menlo, monospace";
   const CHAR_ASPECT = 0.6;
-  const CHAR_SIZE = 9.5;
-  const REVEAL_SECONDS = 3.2;
+  const CHAR_SIZE = 6.2;
+  const REVEAL_SECONDS = 3.0;
 
-  // Calibrated for demo-portrait.jpeg (959x1599)
-  const DEMO_SETTINGS = {
-    eyes: [
-      { x: 0.65, y: 0.345, w: 0.08, h: 0.032 },
-      { x: 0.835, y: 0.36, w: 0.08, h: 0.032 }
-    ],
-    face: { x: 0.735, y: 0.39, w: 0.21, h: 0.14 },
-    wind: { x: -0.7, y: -0.15 }
+  const PORTRAIT_PHOTOS = ["1.jpeg", "2.jpeg"];
+
+  // Calibrated face/eye coordinates for 1.jpeg (2304x4096) and 2.jpeg (908x1600)
+  const PORTRAIT_PRESETS = {
+    "1.jpeg": {
+      eyes: [
+        { x: 0.432, y: 0.202, w: 0.045, h: 0.018 },
+        { x: 0.506, y: 0.203, w: 0.045, h: 0.018 }
+      ],
+      face: { x: 0.47, y: 0.215, w: 0.095, h: 0.085 },
+      wind: { x: 0.6, y: -0.15 }
+    },
+    "2.jpeg": {
+      eyes: [
+        { x: 0.532, y: 0.535, w: 0.048, h: 0.02 },
+        { x: 0.608, y: 0.526, w: 0.048, h: 0.02 }
+      ],
+      face: { x: 0.568, y: 0.545, w: 0.105, h: 0.09 },
+      wind: { x: 0.7, y: -0.15 }
+    }
   };
 
   // Generic centered fallback for user-uploaded portraits
@@ -71,21 +83,26 @@
       this.canvas = null;
       this.ctx = null;
       this.titleEl = null;
+      this.photoBtn = null;
       this.themeBtn = null;
       this.modeBtn = null;
+      this.clarityBtn = null;
 
       this.bloom = document.createElement("canvas");
       this.bctx = this.bloom.getContext("2d");
+      this.featheredPhoto = null;
 
       this.theme = localStorage.getItem("ascii-studio-theme") || "dark";
       this.colorMode = localStorage.getItem("ascii-studio-color") || "color";
+      this.hdClarity = localStorage.getItem("ascii-studio-clarity") !== "off";
       this.reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
       this.image = null;
+      this.rawSrc = "1.jpeg";
       this.currentSrc = "";
       this.builtSizeKey = "";
       this.recipientName = "";
-      this.settings = DEMO_SETTINGS;
+      this.settings = PORTRAIT_PRESETS["1.jpeg"];
 
       this.cells = [];
       this.drawCells = [];
@@ -128,17 +145,21 @@
 
       this.ctx = this.canvas.getContext("2d", { alpha: false });
       this.titleEl = document.getElementById("ascii-dialog-title");
+      this.photoBtn = document.getElementById("btn-ascii-photo");
       this.themeBtn = document.getElementById("btn-ascii-theme");
       this.modeBtn = document.getElementById("btn-ascii-mode");
+      this.clarityBtn = document.getElementById("btn-ascii-clarity");
 
       const closeBtn = document.getElementById("btn-close-ascii");
       const replayBtn = document.getElementById("btn-ascii-replay");
       const saveBtn = document.getElementById("btn-ascii-save");
 
       if (closeBtn) closeBtn.addEventListener("click", () => this.close());
+      if (this.photoBtn) this.photoBtn.addEventListener("click", () => this.switchPhoto());
       if (replayBtn) replayBtn.addEventListener("click", () => this.replay());
       if (this.themeBtn) this.themeBtn.addEventListener("click", () => this.toggleTheme());
       if (this.modeBtn) this.modeBtn.addEventListener("click", () => this.toggleColorMode());
+      if (this.clarityBtn) this.clarityBtn.addEventListener("click", () => this.toggleClarity());
       if (saveBtn) saveBtn.addEventListener("click", () => this.saveSnapshot());
 
       this.dialog.addEventListener("cancel", (e) => {
@@ -186,6 +207,13 @@
     syncUIState() {
       if (!this.dialog) return;
       this.dialog.dataset.asciiTheme = this.theme;
+      if (this.photoBtn) {
+        const idx = PORTRAIT_PHOTOS.indexOf(this.rawSrc);
+        this.photoBtn.hidden = idx === -1;
+        if (idx !== -1) {
+          this.photoBtn.querySelector("[data-label]").textContent = `Photo ${idx + 1} / ${PORTRAIT_PHOTOS.length}`;
+        }
+      }
       if (this.themeBtn) {
         this.themeBtn.querySelector("[data-label]").textContent =
           this.theme === "dark" ? "Light Paper" : "Dark Studio";
@@ -194,21 +222,26 @@
         this.modeBtn.querySelector("[data-label]").textContent =
           this.colorMode === "color" ? "Monochrome" : "True Color";
       }
+      if (this.clarityBtn) {
+        this.clarityBtn.querySelector("[data-label]").textContent =
+          this.hdClarity ? "HD Clarity: On" : "Pure ASCII";
+      }
     }
 
-    async open({ photoSrc = "demo-portrait.jpeg", recipientName = "" } = {}) {
+    async open({ photoSrc = "1.jpeg", recipientName = "" } = {}) {
       if (!this.initDOM()) return;
 
       const session = ++this.openSession;
       this.recipientName = recipientName;
+      this.rawSrc = photoSrc;
       if (this.titleEl) {
         this.titleEl.textContent = recipientName
           ? `ASCII Portrait • ${recipientName}`
           : "Generative ASCII Portrait";
       }
 
-      const isDefaultDemo = photoSrc === "demo-portrait.jpeg";
-      this.settings = isDefaultDemo ? DEMO_SETTINGS : GENERIC_SETTINGS;
+      this.settings = PORTRAIT_PRESETS[photoSrc] || GENERIC_SETTINGS;
+      this.syncUIState();
 
       this.dialog.removeAttribute("data-closing");
       this.dialog.removeAttribute("data-ready");
@@ -225,6 +258,28 @@
       await nextFrame();
       if (session !== this.openSession || !this.isOpen) return;
 
+      await this.prepareAndStart(photoSrc, session);
+    }
+
+    async switchPhoto() {
+      const idx = PORTRAIT_PHOTOS.indexOf(this.rawSrc);
+      if (idx === -1) return;
+      const nextSrc = PORTRAIT_PHOTOS[(idx + 1) % PORTRAIT_PHOTOS.length];
+      this.rawSrc = nextSrc;
+      this.settings = PORTRAIT_PRESETS[nextSrc] || GENERIC_SETTINGS;
+      this.syncUIState();
+
+      const session = ++this.openSession;
+      this.dialog.removeAttribute("data-ready");
+      this.stopLoop();
+      this.ripples = [];
+
+      await nextFrame();
+      if (session !== this.openSession || !this.isOpen) return;
+      await this.prepareAndStart(nextSrc, session);
+    }
+
+    async prepareAndStart(photoSrc, session) {
       const resolvedSrc = await this.resolveImageSrc(photoSrc);
       if (session !== this.openSession || !this.isOpen) return;
 
@@ -277,6 +332,12 @@
       if (this.cells.length) this.applyTheme();
     }
 
+    toggleClarity() {
+      this.hdClarity = !this.hdClarity;
+      localStorage.setItem("ascii-studio-clarity", this.hdClarity ? "on" : "off");
+      this.syncUIState();
+    }
+
     saveSnapshot() {
       if (!this.canvas || !this.stage.w) return;
       const dpr = this.canvas.width / (window.innerWidth || 1);
@@ -305,16 +366,16 @@
     }
 
     resolveImageSrc(src) {
-      if (src !== "demo-portrait.jpeg" || window.location.protocol !== "file:") {
+      if (!PORTRAIT_PHOTOS.includes(src) || window.location.protocol !== "file:") {
         return Promise.resolve(src);
       }
-      if (window.DEMO_PORTRAIT_DATA_URI) {
-        return Promise.resolve(window.DEMO_PORTRAIT_DATA_URI);
+      if (window.PORTRAIT_DATA_URIS?.[src]) {
+        return Promise.resolve(window.PORTRAIT_DATA_URIS[src]);
       }
       return new Promise((resolve) => {
         const s = document.createElement("script");
-        s.src = "demo-portrait-data.js";
-        s.onload = () => resolve(window.DEMO_PORTRAIT_DATA_URI || src);
+        s.src = "portraits-data.js";
+        s.onload = () => resolve(window.PORTRAIT_DATA_URIS?.[src] || src);
         s.onerror = () => resolve(src);
         document.head.appendChild(s);
       });
@@ -358,7 +419,7 @@
         ? this.stage.h * (imgAspect > 1 ? 0.96 : 1.04)
         : Math.min(this.stage.h * 0.86, (this.stage.w * 0.94) / imgAspect);
 
-      this.rows = clamp(Math.round(portraitH / CHAR_SIZE), 42, 130);
+      this.rows = clamp(Math.round(portraitH / CHAR_SIZE), 64, 180);
       this.cols = Math.round((this.rows * imgAspect) / CHAR_ASPECT);
       this.cellH = portraitH / this.rows;
       this.cellW = this.cellH * CHAR_ASPECT;
@@ -367,6 +428,8 @@
         ? this.stage.y + this.stage.h * 0.03
         : this.stage.y + (this.stage.h - this.rows * this.cellH) / 2;
       this.mouseRadius = Math.max(100, this.stage.h * 0.16);
+
+      this.buildFeatheredPhoto();
 
       const off = document.createElement("canvas");
       off.width = this.cols;
@@ -379,8 +442,9 @@
       try {
         px = octx.getImageData(0, 0, this.cols, this.rows).data;
       } catch {
-        if (window.DEMO_PORTRAIT_DATA_URI && this.currentSrc !== window.DEMO_PORTRAIT_DATA_URI) {
-          this.loadImage(window.DEMO_PORTRAIT_DATA_URI);
+        const fallback = window.PORTRAIT_DATA_URIS?.[this.rawSrc];
+        if (fallback && this.currentSrc !== fallback) {
+          this.loadImage(fallback);
         }
         return;
       }
@@ -452,7 +516,7 @@
           const R = px[i], G = px[i + 1], B = px[i + 2];
           const base = lumBuf[idx];
           const detail = base - meanBuf[idx];
-          const lum = clamp(base + detail * 1.55, 0, 1);
+          const lum = clamp(base + detail * 1.9, 0, 1);
 
           const cell = { c, r, R, G, B, lum };
           const fd = Math.hypot((c - fcx) / (face.w * cols), (r - fcy) / (face.h * rows));
@@ -550,6 +614,59 @@
       this.addFlyaways();
       this.applyTheme();
       this.buildEyes();
+    }
+
+    // Pre-render a feathered portrait buffer once for crisp HD detail behind the ASCII matrix
+    buildFeatheredPhoto() {
+      if (!this.image) return;
+      const maxH = 720;
+      const scale = Math.min(1, maxH / this.image.height);
+      const pw = Math.max(1, Math.round(this.image.width * scale));
+      const ph = Math.max(1, Math.round(this.image.height * scale));
+
+      const makeMasked = (mono) => {
+        const c = document.createElement("canvas");
+        c.width = pw;
+        c.height = ph;
+        const cctx = c.getContext("2d");
+        cctx.imageSmoothingQuality = "high";
+        cctx.drawImage(this.image, 0, 0, pw, ph);
+
+        if (mono) {
+          try {
+            const imgData = cctx.getImageData(0, 0, pw, ph);
+            const d = imgData.data;
+            for (let i = 0; i < d.length; i += 4) {
+              const g = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) | 0;
+              d[i] = d[i + 1] = d[i + 2] = g;
+            }
+            cctx.putImageData(imgData, 0, 0);
+          } catch { /* ignore if tainted */ }
+        }
+
+        // Soft edge feather on all 4 sides so it blends seamlessly into the backdrop
+        cctx.globalCompositeOperation = "destination-in";
+        const hGrad = cctx.createLinearGradient(0, 0, pw, 0);
+        hGrad.addColorStop(0, "rgba(0,0,0,0)");
+        hGrad.addColorStop(0.12, "rgba(0,0,0,1)");
+        hGrad.addColorStop(0.88, "rgba(0,0,0,1)");
+        hGrad.addColorStop(1, "rgba(0,0,0,0)");
+        cctx.fillStyle = hGrad;
+        cctx.fillRect(0, 0, pw, ph);
+
+        const vGrad = cctx.createLinearGradient(0, 0, 0, ph);
+        vGrad.addColorStop(0, "rgba(0,0,0,0)");
+        vGrad.addColorStop(0.1, "rgba(0,0,0,1)");
+        vGrad.addColorStop(0.88, "rgba(0,0,0,1)");
+        vGrad.addColorStop(1, "rgba(0,0,0,0)");
+        cctx.fillStyle = vGrad;
+        cctx.fillRect(0, 0, pw, ph);
+        cctx.globalCompositeOperation = "source-over";
+        return c;
+      };
+
+      this.featheredPhotoColor = makeMasked(false);
+      this.featheredPhotoMono = makeMasked(true);
     }
 
     addFlyaways() {
@@ -678,11 +795,11 @@
           let g = grey + (G - grey) * sat;
           let b = grey + (B - grey) * sat;
           const m = Math.max(r, g, b, 1);
-          const value = dark ? 120 + ink * 135 : 110 - ink * 100;
-          // Quantize RGB slightly (16-level buckets) to batch canvas fillStyle state changes
-          r = (clamp((r / m) * value, 0, 255) & 0xf0);
-          g = (clamp((g / m) * value, 0, 255) & 0xf0);
-          b = (clamp((b / m) * value, 0, 255) & 0xf0);
+          const value = dark ? 128 + ink * 127 : 108 - ink * 98;
+          // 32-level RGB buckets preserve natural facial gradients while keeping state batching fast
+          r = (clamp((r / m) * value, 0, 255) & 0xf8);
+          g = (clamp((g / m) * value, 0, 255) & 0xf8);
+          b = (clamp((b / m) * value, 0, 255) & 0xf8);
           cell.color = `rgb(${r},${g},${b})`;
         }
       }
@@ -814,6 +931,19 @@
       const R = this.mouseRadius / zoom;
       const pres = this.mouse.presence;
 
+      // Subtle HD portrait underlay behind the ASCII glyphs once the scramble reveal settles
+      if (this.hdClarity) {
+        const underlay = this.colorMode === "mono" ? this.featheredPhotoMono : this.featheredPhotoColor;
+        const clarityAlpha = smooth(0.9, REVEAL_SECONDS + 0.3, t) * (dark ? 0.34 : 0.22);
+        if (underlay && clarityAlpha > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = clarityAlpha;
+          ctx.translate(0, -breathe * 1.4);
+          ctx.drawImage(underlay, this.offsetX, this.offsetY, this.cols * this.cellW, this.rows * this.cellH);
+          ctx.restore();
+        }
+      }
+
       if (pres > 0.01) {
         const spot = ctx.createRadialGradient(mx, my, 0, mx, my, R * 1.3);
         spot.addColorStop(0, dark ? `rgba(255,255,255,${0.12 * pres})` : `rgba(255,255,255,${0.48 * pres})`);
@@ -843,7 +973,7 @@
         return { x, y, age: t - rp.t };
       });
 
-      ctx.font = `bold ${this.cellH * 1.1}px ${FONT}`;
+      ctx.font = `600 ${this.cellH * 1.15}px ${FONT}`;
       ctx.textBaseline = "top";
       let lastColor = "";
       let lastAlpha = -1;
@@ -1020,7 +1150,7 @@
       this.ctx.globalCompositeOperation = "lighter";
       this.ctx.imageSmoothingEnabled = true;
       this.ctx.imageSmoothingQuality = "high";
-      this.ctx.globalAlpha = 0.32;
+      this.ctx.globalAlpha = 0.12;
       this.ctx.drawImage(this.bloom, 0, 0, W, H);
       this.ctx.restore();
     }
